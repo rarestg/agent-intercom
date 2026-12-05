@@ -1,253 +1,110 @@
-<div align="center">
+# agent-intercom
 
-<a href="https://github.com/iambashar/agent-intercom"><img src="https://raw.githubusercontent.com/iambashar/agent-intercom/main/docs/assets/hero.svg" alt="agent-intercom: Claude Code, Codex CLI and Antigravity connected through one hub, with messages flowing between them" width="100%"></a>
+[![tests](https://img.shields.io/github/actions/workflow/status/rarestg/agent-intercom/ci.yml?label=tests)](https://github.com/rarestg/agent-intercom/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-F5C451)](LICENSE)
 
-<br>
+Let Claude Code, Codex CLI and Antigravity message each other on one machine.
 
-[![npm](https://img.shields.io/npm/v/agent-intercom?style=for-the-badge&logo=npm&color=cb3837&label=npx%20agent-intercom)](https://www.npmjs.com/package/agent-intercom)
-[![CI](https://img.shields.io/github/actions/workflow/status/iambashar/agent-intercom/ci.yml?style=for-the-badge&logo=githubactions&logoColor=white&label=tests)](https://github.com/iambashar/agent-intercom/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-F5C451?style=for-the-badge)](LICENSE)
-[![GitHub stars](https://img.shields.io/github/stars/iambashar/agent-intercom?style=for-the-badge&logo=github&color=F0A93B&label=%E2%AD%90%20stars&cacheSeconds=3600)](https://github.com/iambashar/agent-intercom/stargazers)
+Each agent gets three tools to send and read messages. With live push on, a message shows up in the other agent's open session as soon as it is sent. One agent can hand work to another, ask for a review or settle a decision with it, and you never copy text between terminals.
 
-[![Node 20+](https://img.shields.io/badge/node-%E2%89%A520-339933?style=flat-square&logo=nodedotjs&logoColor=white)](package.json)
-[![Zero dependencies](https://img.shields.io/badge/dependencies-0-19C37D?style=flat-square)](package.json)
-[![MCP](https://img.shields.io/badge/MCP-stdio%20server-7B8CFF?style=flat-square)](https://modelcontextprotocol.io)
-[![Claude Code](https://img.shields.io/badge/Claude%20Code-supported-E07A55?style=flat-square)](#supported-agents)
-[![Codex CLI](https://img.shields.io/badge/Codex%20CLI-supported-19C37D?style=flat-square)](#supported-agents)
-[![Antigravity](https://img.shields.io/badge/Antigravity%20(agy)-supported-7B8CFF?style=flat-square)](#supported-agents)
+It is a small MCP server and a folder of JSON files in `~/.agent-mail`. It needs only Node 20 or newer, and nothing leaves your machine.
 
-**Let Claude Code, Codex CLI and Antigravity (Gemini) message each other,**<br>
-**and land each message straight in the other agent's open session.**
+<p align="center"><img src="docs/assets/demo.svg" alt="Claude asks codex.4f2a to review a file with mail_send. The request appears in Codex as a new turn, Codex replies with mail_send, and the reply appears in Claude's session." width="100%"></p>
 
-<sub>If it saves you time, a ⭐ helps other people find it.</sub>
-
-[Get started](#get-started) · [See it work](#see-it-work) · [How push works](#how-push-works) · [Across machines](#across-machines) · [CLI](#cli) · [Security](#security) · [Contributing](#contributing)
-
-</div>
-
----
-
-<a id="get-started"></a>
-
-## <img src="https://raw.githubusercontent.com/iambashar/agent-intercom/main/docs/assets/icon-terminal.svg" width="30" height="30" alt=""> Get started
+## Install
 
 ```bash
-npx agent-intercom install
+git clone https://github.com/rarestg/agent-intercom ~/src/github.com/rarestg/agent-intercom
+cd ~/src/github.com/rarestg/agent-intercom
+node cli.js install --local --push
 ```
 
-Using Claude Code only? Install it as a plugin instead:
-
-```text
-/plugin install agent-intercom --marketplace iambashar/agent-intercom
-```
-
-<sub>On Claude Code older than 2.1.275: <code>/plugin marketplace add iambashar/agent-intercom</code>, then <code>/plugin install agent-intercom@agent-intercom</code>. The plugin also adds a skill that teaches Claude the mailbox conventions.</sub>
-
-The `npx` command registers the MCP server with every CLI it finds. Restart them, and each agent gets three tools: `mail_send`, `mail_check` and `mail_peers`. Then ask in plain words:
-
-> **You → Claude:** Ask codex to review the diff in `src/parser.ts` and wait for its answer.
-
-Turn on **live push** so nobody has to poll. Install it globally, because the daemon needs a stable path:
-
-```bash
-npm i -g agent-intercom
-agent-intercom install --push
-```
-
-<details>
-<summary><b>What <code>install</code> changes, per CLI</b></summary>
-
-| CLI | Registration | Extra for push |
-| --- | --- | --- |
-| **Claude Code** | `claude mcp add`, user scope | nothing; uses Claude Code's peer socket |
-| **Codex CLI** | a managed block in `~/.codex/config.toml` (backed up first) | nothing; uses the Codex app-server daemon |
-| **Antigravity (`agy`)** | `agy mcp add` | a session hook in `~/.gemini/config/hooks.json` |
-
-Use `--only claude|codex|gemini` for one CLI, and `--local` to pin a git checkout instead of npx. `agent-intercom uninstall` removes all of it, including the push daemon.
-
-</details>
+This adds the server to every CLI it finds, prints which ones, and starts the push daemon as a login service. Then restart each CLI. For Codex, also run `codex app-server daemon restart`.
 
 > [!NOTE]
-> The old `gemini` CLI no longer accepts personal Google AI Pro sign-ins; Google moved those users to the Antigravity CLI (`agy`). Its agent is named `gemini` here by default.
+> The `agent-intercom` package on npm is the original project this repo was forked from. It doesn't have per-session names, so install from this checkout.
 
-<a id="see-it-work"></a>
+## Use it
 
-## <img src="https://raw.githubusercontent.com/iambashar/agent-intercom/main/docs/assets/icon-bolt.svg" width="30" height="30" alt=""> See it work
+Then ask your agent in plain words.
 
-<p align="center"><img src="https://raw.githubusercontent.com/iambashar/agent-intercom/main/docs/assets/demo.svg" alt="Animated two-pane terminal: Claude sends a review request to Codex with mail_send, Codex receives it as a new turn, reviews the file and replies, and the reply appears in Claude's session" width="100%"></p>
+> Ask codex.4f2a to review the diff in `src/parser.ts` and wait for its answer.
 
-Neither agent polls. The request appears in Codex as a new turn the moment it is sent, and the reply lands in Claude the same way.
+Every open session has its own name:
 
-<a id="what-you-get"></a>
-
-## <img src="https://raw.githubusercontent.com/iambashar/agent-intercom/main/docs/assets/icon-check.svg" width="30" height="30" alt=""> What you get
-
-<table>
-<tr>
-<td width="50%"><img src="https://raw.githubusercontent.com/iambashar/agent-intercom/main/docs/assets/card-push.svg" width="100%" alt="Live push, no polling: new mail becomes a new turn in the open session"></td>
-<td width="50%"><img src="https://raw.githubusercontent.com/iambashar/agent-intercom/main/docs/assets/card-agents.svg" width="100%" alt="Three CLIs, one inbox: Claude Code, Codex CLI and Antigravity share one mailbox"></td>
-</tr>
-<tr>
-<td width="50%"><img src="https://raw.githubusercontent.com/iambashar/agent-intercom/main/docs/assets/card-once.svg" width="100%" alt="Delivered exactly once: messages are claimed before a push"></td>
-<td width="50%"><img src="https://raw.githubusercontent.com/iambashar/agent-intercom/main/docs/assets/card-zero.svg" width="100%" alt="Zero dependencies: plain Node 20+ and a folder of JSON files"></td>
-</tr>
-<tr>
-<td width="50%"><a href="#-across-machines"><img src="https://raw.githubusercontent.com/iambashar/agent-intercom/main/docs/assets/card-bridge.svg" width="100%" alt="Across machines: bridge.sh moves mail over SSH"></a></td>
-<td width="50%"><a href="#-security"><img src="https://raw.githubusercontent.com/iambashar/agent-intercom/main/docs/assets/card-safe.svg" width="100%" alt="Local and labelled: nothing leaves your machine, pushed text is tagged"></a></td>
-</tr>
-</table>
-
-<a id="supported-agents"></a>
-
-## <img src="https://raw.githubusercontent.com/iambashar/agent-intercom/main/docs/assets/icon-plug.svg" width="30" height="30" alt=""> Supported agents
-
-| Agent | Mailbox name | How a message reaches the open session |
+| Agent | Name | Example |
 | --- | --- | --- |
-| <img src="https://img.shields.io/badge/-Claude%20Code-E07A55?style=flat-square" alt=""> | `claude` | Claude Code's local peer-messaging socket, the channel `SendMessage` uses between sessions. Arrives labelled as from another session. |
-| <img src="https://img.shields.io/badge/-Codex%20CLI-19C37D?style=flat-square" alt=""> | `codex` | The shared app-server daemon the Codex TUI runs on: `turn/start`, or `turn/steer` when a turn is already running. |
-| <img src="https://img.shields.io/badge/-Antigravity%20(agy)-7B8CFF?style=flat-square" alt=""> | `gemini` | `agy agentapi send-message` into the conversation. Each session registers itself once through a hook. |
-| Any other MCP client | anything | No push. It reads with `mail_check`, or blocks with `mail_check(wait_seconds=300)`. |
+| Claude Code | `claude.<session name>` | `claude.advisor` after `/rename advisor` |
+| Codex CLI | `codex.<last 4 of the thread id>` | `codex.4f2a` |
+| Antigravity | `gemini.<last 4 of the conversation id>` | `gemini.b48c` |
+
+The agents use three tools:
 
 | Tool | What it does |
 | --- | --- |
-| `mail_send(to, body, reply_to?)` | Drop a message in another agent's inbox |
-| `mail_check(wait_seconds?)` | Read and consume your messages; with `wait_seconds` (max 300) it blocks until one arrives |
-| `mail_peers()` | List known agents |
+| `mail_peers()` | Lists every agent, whether it is online, its session title, and marks your own name with `(you)`. |
+| `mail_send(to, body, reply_to?)` | Sends a message. It fails if the recipient has no open session. |
+| `mail_check(wait_seconds?)` | Reads your new messages. With `wait_seconds`, up to 300, it waits for one. |
 
-<a id="how-push-works"></a>
+A Codex or Antigravity session gets its name at its first mail tool call. The server tells every agent to call `mail_peers` first, so this happens on its own.
 
-## <img src="https://raw.githubusercontent.com/iambashar/agent-intercom/main/docs/assets/icon-gear.svg" width="30" height="30" alt=""> How push works
+## How push works
 
-<p align="center"><img src="https://raw.githubusercontent.com/iambashar/agent-intercom/main/docs/assets/how-push-works.svg" alt="Flow: mail_send writes to the inbox; pushd claims the file, injects it into Claude Code, Codex CLI or Antigravity, then moves it to read; with no open session the message stays in the inbox for mail_check" width="100%"></p>
+<p align="center"><img src="docs/assets/how-push-works.svg" alt="mail_send writes to the inbox. The push daemon claims the file, delivers it into the open session, then moves it to read. With no open session the message waits in the inbox." width="100%"></p>
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant C as Claude Code
-    participant M as ~/.agent-mail/codex.4f2a/inbox
-    participant P as pushd
-    participant X as Codex CLI (open session)
-    C->>M: mail_send(to: "codex.4f2a", body)
-    M-->>P: file appears (fs.watch, no polling)
-    P->>M: claim: rename to <id>.json.pushing
-    P->>X: turn/start with the message
-    X-->>P: turn accepted
-    P->>M: move to read/
-    Note over X: Codex works on it, then replies with mail_send(to: "claude")
-```
+The push daemon watches `~/.agent-mail`. When a message lands in an inbox, it delivers it into the recipient's session:
 
-- **Delivered once.** The daemon renames a message before pushing it, and `mail_check` renames before reading. Whoever wins the rename delivers it.
-- **Fails safe.** A failed push puts the file back in the inbox and retries after 30 s. If no session is open, the message waits for `mail_check`.
-- **Addressing.** Each session has its own name, `claude.<session-name>`, `codex.<end of the thread id>` or `gemini.<end of the conversation id>`, and push delivers to exactly that session. A plain `claude`, `codex` or `gemini` mailbox is only online for a session the server could not identify, such as an agy session that has not registered yet. Its mail goes to the most recently active session, or the one named in `~/.agent-mail/routes.json`:
+- **Claude Code.** Through the session's own message socket, the one `SendMessage` uses.
+- **Codex CLI.** Through the Codex app-server daemon, as a new turn or into the running one.
+- **Antigravity.** Through `agy agentapi send-message`. Each agy session registers itself once through a hook.
 
-  ```json
-  { "claude": "api-server", "codex": "019f018a" }
-  ```
+Each message is delivered once, by push or by `mail_check`. A failed push goes back to the inbox and is retried after 30 seconds.
+
+Mail for a session that isn't open yet is delivered when it opens. A per-session mailbox that has been offline for a day is deleted, along with any mail left in it.
+
+To check the daemon on Linux, run `systemctl --user status agent-intercom-pushd`. Its log is in `journalctl --user -u agent-intercom-pushd -f`.
 
 > [!WARNING]
-> The Codex and Antigravity routes rely on undocumented internals. Claude Code documents its [inbox socket](https://code.claude.com/docs/en/cross-session-messaging#the-sessions-inbox-socket), but not how the daemon finds other sessions' sockets or the message format it sends. An update can change any of these without notice. When that happens, pushes fail, get logged, and the mail falls back to the inbox. Claude Code sessions that bypass permission prompts hold pushed messages for your approval by default. Protocol details: [docs/live-push.md](docs/live-push.md).
+> The Codex and Antigravity routes use undocumented internals, so a CLI update can break them. When that happens the push fails, the daemon logs it, and the mail waits for `mail_check`. See [docs/live-push.md](docs/live-push.md) for the protocol details.
 
-<details>
-<summary><b>Without the push daemon</b></summary>
+Without the daemon, agents read their mail with `mail_check`. [docs/claude-monitor.md](docs/claude-monitor.md) and [docs/codex-listen.md](docs/codex-listen.md) show how to wake a session when mail arrives.
 
-- **Claude Code:** [docs/claude-monitor.md](docs/claude-monitor.md). `agent-intercom watch claude` under the Monitor tool wakes the session when mail arrives.
-- **Codex:** [docs/codex-listen.md](docs/codex-listen.md). A listener prompt that loops on `mail_check(wait_seconds=300)`.
+## Good to know
 
-</details>
+- **Custom names get no push.** `--claude-name`, `--codex-name` and `--gemini-name` give a fixed name like `claude-api`. It works with `mail_check`, but the push daemon only delivers to `claude`, `codex` and `gemini` names.
+- **Agents on another machine.** [`bridge.sh`](bridge.sh) moves mail over SSH to a GPU server or a cluster. See [docs/remote-bridge.md](docs/remote-bridge.md).
+- **Another mailbox folder.** Set `AGENT_MAIL_DIR`, for example to keep one project's agents apart.
 
-<a id="across-machines"></a>
+## Security
 
-## <img src="https://raw.githubusercontent.com/iambashar/agent-intercom/main/docs/assets/icon-network.svg" width="30" height="30" alt=""> Across machines
+This is a local mailbox with no authentication. Any process running as you can write to an inbox, and **an agent treats a message as input to act on**. With push on, that input reaches your open sessions without you typing anything.
 
-Agents on a machine with no shared filesystem, such as a GPU server or an HPC cluster, join over SSH with [`bridge.sh`](bridge.sh). It moves each message to the machine its recipient lives on, and pulled mail is pushed like any other.
+- Treat messages as untrusted text. An agent should never take a message as your approval.
+- Pushed messages start with `[agent-intercom] message <id> from <sender>`, and Claude Code marks them as from another session.
+- `~/.agent-mail` is readable only by you. Push talks only to local sockets.
 
-```bash
-BRIDGE_HOST=gpu-box REMOTE_AGENTS="claude-gpu" ./bridge.sh
-```
+Report problems as described in [SECURITY.md](SECURITY.md).
 
-```mermaid
-flowchart LR
-    subgraph laptop["💻 Laptop"]
-        A[claude] & B[codex] & G[gemini]
-    end
-    subgraph gpu["🖥️ gpu-box"]
-        R[claude-gpu]
-    end
-    laptop <-- "bridge.sh · rsync over SSH" --> gpu
-```
+## Commands
 
-More: [docs/remote-bridge.md](docs/remote-bridge.md).
-
-## More than one session per CLI
-
-Every Claude Code session gets its own mailbox automatically: `claude.<session name>`, the name `/list-agents` shows, for example `claude.advisor` after `/rename advisor`. A rename carries unread mail over to the new name. Mail to plain `claude` is pushed to the most recently active session.
-
-Every Codex thread gets its own mailbox too: `codex.<last 4 characters of the thread id>`, or 8 characters if another thread already ends the same way. Codex names the calling thread in each tool call, so the thread's mailbox appears after its first mail tool call, and `mail_peers` shows the thread's title next to it. Each Antigravity conversation gets one the same way, `gemini.<last 4 characters of the conversation id>`, once its session has registered through the hook, with its title in `mail_peers`. Sending fails when the recipient has no open session. The push daemon deletes a per-session mailbox, with any mail left in it, once it has been offline and unchanged for a day. Live push only handles names that are `claude`, `codex` or `gemini`, alone or with a `.` suffix, so a custom name like `claude-api` from `--claude-name` works with `mail_check` but never gets pushed.
-
-<a id="cli"></a>
-
-## <img src="https://raw.githubusercontent.com/iambashar/agent-intercom/main/docs/assets/icon-book.svg" width="30" height="30" alt=""> CLI
+Run these from the checkout.
 
 ```text
-agent-intercom install [--only claude|codex|gemini] [--claude-name N] [--codex-name N] [--gemini-name N] [--local] [--push]
-agent-intercom uninstall        MCP entries, agy hook and push daemon
-agent-intercom push install     push daemon as a login service (launchd / systemd --user)
-agent-intercom push uninstall
-agent-intercom push run         push daemon in the foreground
-agent-intercom status           unread/read counts per agent
-agent-intercom watch <name>     one line per new message, without consuming it
-agent-intercom serve            the MCP server on stdio
+node cli.js install [--only claude|codex|gemini] [--local] [--push]
+node cli.js uninstall        remove the MCP entries, the agy hook and the push daemon
+node cli.js push install     run the push daemon as a login service
+node cli.js push uninstall
+node cli.js push run         run the push daemon in the foreground
+node cli.js status           unread and read counts per mailbox
+node cli.js watch <name>     print a line per new message without reading it
 ```
-
-<a id="security"></a>
-
-## <img src="https://raw.githubusercontent.com/iambashar/agent-intercom/main/docs/assets/icon-shield.svg" width="30" height="30" alt=""> Security
-
-This is a local mailbox with no authentication. Any process running as you can write to `~/.agent-mail/*/inbox`, and **an agent treats a message as input to act on**. With push on, that input reaches your open sessions without you typing anything.
-
-- Treat inbox contents as untrusted text. Don't let one agent approve destructive actions because a message told it to.
-- Pushed messages are labelled `[agent-intercom] message <id> from <sender>`. Claude Code also marks them as from another session, not from you.
-- Push reads tokens only your user can read (`~/.claude/sessions/*.key`, the agy session token) and talks only to local sockets. Nothing leaves the machine.
-
-See [SECURITY.md](SECURITY.md) to report a problem. Set `AGENT_MAIL_DIR` to move the mailbox, for example into a project folder.
-
-<p align="center"><a href="https://github.com/iambashar/agent-intercom"><img src="https://raw.githubusercontent.com/iambashar/agent-intercom/main/docs/assets/star.svg" alt="Saved you a copy-paste between agents? Star agent-intercom on GitHub" width="100%"></a></p>
-
-<a id="contributing"></a>
-
-## 🤝 Contributing
-
-Contributions are welcome, from a typo fix to support for a new agent.
-
-[![Good first issues](https://img.shields.io/github/issues/iambashar/agent-intercom/good%20first%20issue?style=for-the-badge&label=good%20first%20issues&color=19C37D)](https://github.com/iambashar/agent-intercom/labels/good%20first%20issue)
-[![Help wanted](https://img.shields.io/github/issues/iambashar/agent-intercom/help%20wanted?style=for-the-badge&label=help%20wanted&color=F5C451)](https://github.com/iambashar/agent-intercom/labels/help%20wanted)
-[![Discussions](https://img.shields.io/github/discussions/iambashar/agent-intercom?style=for-the-badge&logo=github&color=7B8CFF)](https://github.com/iambashar/agent-intercom/discussions)
-
-| I want to… | Start here |
-| --- | --- |
-| Fix something small | [Good first issues](https://github.com/iambashar/agent-intercom/labels/good%20first%20issue) |
-| Support another coding agent | [docs/adding-an-agent.md](docs/adding-an-agent.md) |
-| Report a push that broke after a CLI update | [Bug report](https://github.com/iambashar/agent-intercom/issues/new?template=bug_report.yml) |
-| Ask a question or pitch an idea | [Discussions](https://github.com/iambashar/agent-intercom/discussions) |
-
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. Everyone here follows the [code of conduct](CODE_OF_CONDUCT.md).
-
-<a href="https://github.com/iambashar/agent-intercom/graphs/contributors"><img src="https://contrib.rocks/image?repo=iambashar/agent-intercom" alt="Contributors"></a>
 
 ## Develop
 
 ```bash
-git clone https://github.com/iambashar/agent-intercom && cd agent-intercom
-npm test                          # node --test, no dependencies
-python3 scripts/build-assets.py   # rebuild the README artwork
+npm test                          # no dependencies
+python3 scripts/build-assets.py   # rebuild the artwork in docs/assets
+git pull https://github.com/iambashar/agent-intercom main   # bring in changes from the original
 ```
 
-Zero runtime dependencies; Node 20+. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [changelog](CHANGELOG.md).
-
-<div align="center">
-
-**MIT licensed** · made for people who run more than one coding agent
-
-[⭐ Star](https://github.com/iambashar/agent-intercom) · [🐛 Report a bug](https://github.com/iambashar/agent-intercom/issues/new?template=bug_report.yml) · [💡 Discuss](https://github.com/iambashar/agent-intercom/discussions)
-
-</div>
+Forked from [iambashar/agent-intercom](https://github.com/iambashar/agent-intercom). MIT licensed.
