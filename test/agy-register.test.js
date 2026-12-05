@@ -41,9 +41,13 @@ test('a sandboxed session is asked to register once, gets its name anyway, and h
   assert.match((await hook('conv-0000-b48c')).injectSteps[0].systemMessage.systemMessage, /1 unread message/);
 });
 
-test('registration from the shell stores the token, which a new conversation in the same process keeps', async () => {
-  const out = await sh(`ANTIGRAVITY_CSRF_TOKEN=tok ANTIGRAVITY_CONVERSATION_ID=conv-1 ANTIGRAVITY_LS_ADDRESS=localhost:1 ${q(SCRIPT)}`);
-  assert.match(out, /registered agy pid/);
+// Inside agy's sandbox the agy process is invisible, so registration finds the session by conversation id alone.
+const register = (conv) => sh(`env -i PATH="$PATH" HOME="$HOME" AGENT_MAIL_DIR=${q(MAIL)} ANTIGRAVITY_CSRF_TOKEN=tok ANTIGRAVITY_CONVERSATION_ID=${conv} ANTIGRAVITY_LS_ADDRESS=localhost:1 ${q(SCRIPT)} 2>&1`);
+
+test('registration from the sandbox adds the token to the session the hook recorded, which a new conversation keeps', async () => {
+  assert.match(await register('conv-none'), /no session recorded for conversation conv-none/);
+  await hook('conv-1');
+  assert.match(await register('conv-1'), /registered agy conversation conv-1/);
   assert.strictEqual(reg().csrfToken, 'tok');
   assert.deepStrictEqual(await hook('conv-1'), {});
   assert.deepStrictEqual(await hook('conv-2'), {}, 'same agy process, new conversation: no new registration');

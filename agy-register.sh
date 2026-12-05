@@ -1,17 +1,37 @@
 #!/bin/sh
 # Registers a live agy (Antigravity CLI) conversation so agent-intercom can push messages into it
 # with `agy agentapi send-message`. That call needs the session's language-server address and CSRF token,
-# which agy only puts in its run_command environment (not in hook or MCP server environments). Two modes:
-#  - as an agy hook (SessionStart/PreInvocation; stdin JSON, no token in env): if this conversation is not
-#    registered yet, inject a step asking the agent to run this script once from its shell tool.
-#  - from agy's run_command (ANTIGRAVITY_CSRF_TOKEN set): write <mailbox>/<agent>/sessions/<agy pid>.json
+# which agy only puts in its run_command environment, not in hook or MCP server environments. Two modes:
+#  - as an agy hook, SessionStart and PreInvocation, outside agy's sandbox: record <agy pid>.json with the
+#    conversation id, and ask the agent once per conversation to run this script from its shell tool.
+#  - from agy's run_command, ANTIGRAVITY_CSRF_TOKEN set, possibly inside the sandbox where agy's process is
+#    invisible: add the token to the session file the hook recorded for this conversation.
 SELF=$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")
 AGENT=${AGENT_MAIL_AGY_NAME:-gemini}
 d=${AGENT_MAIL_DIR:-$HOME/.agent-mail}/$AGENT/sessions
 umask 077
 mkdir -p "$d"
 
-# Walk up the process tree to the agy process that owns this session.
+if [ -n "$ANTIGRAVITY_CSRF_TOKEN" ] && [ -n "$ANTIGRAVITY_CONVERSATION_ID" ]; then
+  D=$d python3 -c 'import glob,json,os,sys,time
+e=os.environ
+conv=e["ANTIGRAVITY_CONVERSATION_ID"]
+n=0
+for f in glob.glob(os.path.join(e["D"],"*.json")):
+    try: r=json.load(open(f))
+    except Exception: continue
+    if r.get("conversationId")!=conv: continue
+    r.update(lsAddress=e.get("ANTIGRAVITY_LS_ADDRESS",""),csrfToken=e["ANTIGRAVITY_CSRF_TOKEN"],updatedAt=int(time.time()*1000))
+    r.pop("asked",None)
+    open(f+".tmp","w").write(json.dumps(r)); os.replace(f+".tmp",f)
+    n+=1
+if n: print("registered agy conversation %s for agent-intercom push" % conv)
+else: sys.exit("agent-intercom: no session recorded for conversation %s, so push stays off. mail_check still works." % conv)' || exit 1
+  exit 0
+fi
+
+# Walk up the process tree to the agy process that owns this session. The hook runs outside the sandbox, so it
+# can see agy.
 p=$$
 agy_pid=""
 while [ "${p:-1}" -gt 1 ]; do
@@ -20,16 +40,6 @@ while [ "${p:-1}" -gt 1 ]; do
   esac
   p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
 done
-
-if [ -n "$ANTIGRAVITY_CSRF_TOKEN" ] && [ -n "$ANTIGRAVITY_CONVERSATION_ID" ] && [ -n "$agy_pid" ]; then
-  PID=$agy_pid CWD=$PWD python3 -c 'import json,os,time
-e=os.environ
-print(json.dumps({"pid":int(e["PID"]),"conversationId":e["ANTIGRAVITY_CONVERSATION_ID"],"cwd":e["CWD"],
-"lsAddress":e.get("ANTIGRAVITY_LS_ADDRESS",""),"csrfToken":e["ANTIGRAVITY_CSRF_TOKEN"],"updatedAt":int(time.time()*1000)}))' \
-    > "$d/$agy_pid.json.tmp" && mv "$d/$agy_pid.json.tmp" "$d/$agy_pid.json"
-  echo "registered agy pid $agy_pid conversation $ANTIGRAVITY_CONVERSATION_ID for agent-intercom push"
-  exit 0
-fi
 
 # Hook mode. The hook runs outside agy's sandbox but gets no token, so it records the conversation itself, which is
 # enough for the session's mailbox name, and asks the agent once per conversation to run this script for the token.
