@@ -23,9 +23,11 @@ SSH="ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 -o Cont
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*"; }
 
 ensure_remote() {
-  local dirs=""
+  local dirs="" marks=""
   for a in $REMOTE_AGENTS $LOCAL_AGENTS; do dirs="$dirs .agent-mail/$a/inbox .agent-mail/$a/read"; done
-  $SSH "$HOST" "mkdir -p $dirs" 2>/dev/null
+  # On the remote side, this machine's agents are the remote ones, so replies to them are accepted too.
+  for a in $LOCAL_AGENTS; do marks="$marks .agent-mail/$a/remote"; done
+  $SSH "$HOST" "mkdir -p $dirs && touch $marks" 2>/dev/null
 }
 
 pass() {
@@ -54,7 +56,8 @@ pass() {
 }
 
 ensure_remote || log "warning: could not reach $HOST yet"
-for a in $REMOTE_AGENTS; do mkdir -p "$LOCAL/$a/inbox" "$LOCAL/$a/read"; date +%s000 > "$LOCAL/$a/alive"; done
+# The remote file tells mail_send these agents are online elsewhere, so it accepts mail for the bridge to carry.
+for a in $REMOTE_AGENTS; do mkdir -p "$LOCAL/$a/inbox" "$LOCAL/$a/read"; date +%s000 > "$LOCAL/$a/alive"; : > "$LOCAL/$a/remote"; done
 if [ "${1:-}" = once ]; then pass; exit 0; fi
 log "bridge up: $HOST remote=[$REMOTE_AGENTS] local=[$LOCAL_AGENTS] every ${INTERVAL}s"
 while true; do pass; sleep "$INTERVAL"; done

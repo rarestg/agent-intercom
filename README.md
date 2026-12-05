@@ -124,10 +124,10 @@ Neither agent polls. The request appears in Codex as a new turn the moment it is
 sequenceDiagram
     autonumber
     participant C as Claude Code
-    participant M as ~/.agent-mail/codex/inbox
+    participant M as ~/.agent-mail/codex.4f2a/inbox
     participant P as pushd
     participant X as Codex CLI (open session)
-    C->>M: mail_send(to: "codex", body)
+    C->>M: mail_send(to: "codex.4f2a", body)
     M-->>P: file appears (fs.watch, no polling)
     P->>M: claim: rename to <id>.json.pushing
     P->>X: turn/start with the message
@@ -138,7 +138,7 @@ sequenceDiagram
 
 - **Delivered once.** The daemon renames a message before pushing it, and `mail_check` renames before reading. Whoever wins the rename delivers it.
 - **Fails safe.** A failed push puts the file back in the inbox and retries after 30 s. If no session is open, the message waits for `mail_check`.
-- **Addressing.** Pick a session with `claude.<session-name>`, `codex.<thread-id-prefix>` or `gemini.<conversation-prefix>`. Otherwise the most recently active session gets it, or the one named in `~/.agent-mail/routes.json`:
+- **Addressing.** Each session has its own name, `claude.<session-name>`, `codex.<end of the thread id>` or `gemini.<end of the conversation id>`, and push delivers to exactly that session. A plain `claude`, `codex` or `gemini` mailbox is only online for a session the server could not identify, such as an agy session that has not registered yet. Its mail goes to the most recently active session, or the one named in `~/.agent-mail/routes.json`:
 
   ```json
   { "claude": "api-server", "codex": "019f018a" }
@@ -180,11 +180,9 @@ More: [docs/remote-bridge.md](docs/remote-bridge.md).
 
 ## More than one session per CLI
 
-Names are just `AGENT_NAME`. Give each session its own, for example `claude-api` and `claude-web`:
+Every Claude Code session gets its own mailbox automatically: `claude.<session name>`, the name `/list-agents` shows, for example `claude.advisor` after `/rename advisor`. A rename carries unread mail over to the new name. Mail to plain `claude` is pushed to the most recently active session.
 
-```bash
-npx agent-intercom install --only claude --claude-name claude-api
-```
+Every Codex thread gets its own mailbox too: `codex.<last 4 characters of the thread id>`, or 8 characters if another thread already ends the same way. Codex names the calling thread in each tool call, so the thread's mailbox appears after its first mail tool call, and `mail_peers` shows the thread's title next to it. Each Antigravity conversation gets one the same way, `gemini.<last 4 characters of the conversation id>`, once its session has registered through the hook, with its title in `mail_peers`. Sending fails when the recipient has no open session. The push daemon deletes a per-session mailbox, with any mail left in it, once it has been offline and unchanged for a day. Live push only handles names that are `claude`, `codex` or `gemini`, alone or with a `.` suffix, so a custom name like `claude-api` from `--claude-name` works with `mail_check` but never gets pushed.
 
 <a id="cli"></a>
 

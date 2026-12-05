@@ -22,7 +22,7 @@ process.env.AGENT_MAIL_DIR = MAIL;
 process.env.CLAUDE_CONFIG_DIR = CLAUDE;
 process.env.AGY_BIN = AGY;
 process.env.CODEX_DAEMON_DIR = path.join(tmp, 'no-codex-daemon');
-const { deliver, scan, recoverClaims } = require('../pushd.js');
+const { deliver, scan, recoverClaims, prune } = require('../pushd.js');
 const { codexDaemon } = require('./fake-codex.js');
 
 function drop(to, body) {
@@ -80,6 +80,26 @@ test('pushes mail into a live Claude session over its peer socket', async () => 
   assert.match(a.lines[1].message.content, /just alpha/);
   a.close();
   b.close();
+});
+
+test('mail waiting for a session is pushed once the session opens', async () => {
+  const m = drop('claude.later', 'waited for you');
+  await scan('claude.later');
+  assert.ok(fs.existsSync(m.file), 'no session yet: stays in the inbox');
+  const c = fakeClaude('later', 0);
+  await scan('claude.later'); // what the periodic sweep does
+  await settle();
+  assert.match(c.lines[1].message.content, /waited for you/);
+  c.close();
+});
+
+test('claude.<name> reaches a session whose name has characters a mailbox name cannot hold', async () => {
+  const c = fakeClaude('lead dev', 0);
+  const m = drop('claude.lead-dev', 'for the lead');
+  await deliver('claude.lead-dev', m.file);
+  await settle();
+  assert.match(c.lines[1].message.content, /for the lead/);
+  c.close();
 });
 
 test('pushes mail into a registered agy session with agentapi', async () => {
@@ -168,6 +188,19 @@ test('pushes into an idle Codex thread whose turns cannot be listed (#12)', asyn
   });
 });
 
+test('a per-thread mailbox is pushed to the thread it names, not another thread ending the same way', async () => {
+  await withCodex({
+    'thread/loaded/list': () => ({ result: { data: ['b-0000-beef', 'a-0000-beef'] } }),
+    'thread/read': (p) => thread(p.threadId, { status: { type: 'idle' }, updatedAt: p.threadId === 'b-0000-beef' ? 2 : 1 }),
+    'turn/start': () => ({ result: { turn: { id: 'turn-1', status: 'inProgress' } } }),
+  }, async (calls) => {
+    const m = drop('codex.beef', 'for a');
+    fs.writeFileSync(path.join(MAIL, 'codex.beef', 'thread'), 'a-0000-beef');
+    await deliver('codex.beef', m.file);
+    assert.strictEqual(called(calls, 'turn/start')[0].threadId, 'a-0000-beef');
+  });
+});
+
 test('steers the running turn of a busy Codex thread', async () => {
   await withCodex({
     'thread/loaded/list': () => ({ result: { data: ['thr-2'] } }),
@@ -247,6 +280,53 @@ test('leaves mail in the inbox when no live session can take it', async () => {
   const c = drop('codex', 'no daemon');
   await deliver('codex', c.file);
   assert.ok(fs.existsSync(c.file), 'codex daemon missing');
+});
+
+test('deletes per-session mailboxes once they have been offline for a day', async () => {
+  const box = (name, pid) => {
+    const d = path.join(MAIL, name);
+    for (const sub of ['inbox', 'read', 'pids']) fs.mkdirSync(path.join(d, sub), { recursive: true });
+    fs.writeFileSync(path.join(d, 'inbox', '1-a.json'), '{}');
+    if (pid) fs.writeFileSync(path.join(d, 'pids', String(pid)), '');
+    return d;
+  };
+  const gone = box('codex.dead', 2 ** 22 + 1); // a pid above Linux's pid_max is never alive
+  const quiet = box('claude.closed');
+  const served = box('gemini.open', process.pid);
+  const shared = box('codex');
+  const s = fakeClaude('still open', 1); // no server of its own, but the session is live
+  const named = box('claude.still-open');
+  const file = path.join(MAIL, 'codex.log');
+  fs.writeFileSync(file, 'not a mailbox');
+  const far = box('codex.far');
+  fs.writeFileSync(path.join(far, 'remote'), ''); // bridge.sh carries its mail to another machine
+  const now = Date.now();
+  await prune(now - 30 * 3600 * 1000); // first seen offline 30 h ago...
+  await prune(now); // ...but its inbox changed since, so the day starts over
+  assert.ok(fs.existsSync(gone) && fs.existsSync(quiet), 'offline for less than a day since its last activity: kept');
+  await prune(now + 25 * 3600 * 1000);
+  s.close();
+  assert.ok(!fs.existsSync(gone) && !fs.existsSync(quiet), 'offline for a day: deleted');
+  for (const d of [served, named, shared, file, far]) assert.ok(fs.existsSync(d), `${d} kept`);
+});
+
+test('a Codex thread mailbox is deleted a day after the daemon unloads the thread, though the shared server runs', async () => {
+  await withCodex({ 'thread/loaded/list': () => ({ result: { data: ['thr-open'] } }) }, async () => {
+    const box = (name, thread) => {
+      const d = path.join(MAIL, name);
+      for (const sub of ['inbox', 'read', 'pids']) fs.mkdirSync(path.join(d, sub), { recursive: true });
+      fs.writeFileSync(path.join(d, 'pids', String(process.pid)), ''); // the shared codex server is alive
+      fs.writeFileSync(path.join(d, 'thread'), thread);
+      return d;
+    };
+    const open = box('codex.open', 'thr-open');
+    const shut = box('codex.shut', 'thr-shut');
+    const now = Date.now();
+    await prune(now);
+    await prune(now + 25 * 3600 * 1000);
+    assert.ok(fs.existsSync(open), 'loaded thread: kept');
+    assert.ok(!fs.existsSync(shut), 'unloaded for a day: deleted');
+  });
 });
 
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

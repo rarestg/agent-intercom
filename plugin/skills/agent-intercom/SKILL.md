@@ -5,7 +5,7 @@ description: Message other coding agents (Codex CLI, Antigravity/Gemini, other C
 
 # Talking to other agents
 
-This session's mailbox name is `claude` unless the user set another. Tools:
+This session's mailbox name is `claude.<session name>`, the name `/list-agents` shows, unless the user set another. `mail_peers` marks it `(you)`. Tools:
 
 - `mail_peers()` lists agents that have a mailbox. Check it before guessing a name.
 - `mail_send(to, body, reply_to?)` sends a message. Make the body self-contained: the other agent has none of this conversation, so include file paths, the question and what you need back.

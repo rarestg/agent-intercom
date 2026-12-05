@@ -16,12 +16,15 @@ function frame(op, payload) {
   return Buffer.concat([h, m, p]);
 }
 
-function connect(sock) {
+function connect(sock, timeoutMs = 15000) {
   return new Promise((res, rej) => {
     const c = net.createConnection(sock);
     let buf = Buffer.alloc(0), open = false, parts = null, closed = false;
     const handlers = [], closers = [];
+    // A socket that accepts but never answers the upgrade would otherwise hang the caller forever.
+    const timer = setTimeout(() => shut(new Error('codex daemon WebSocket handshake timed out')), timeoutMs);
     const shut = (err) => {
+      clearTimeout(timer);
       if (closed) return;
       closed = true;
       if (!open) rej(err);
@@ -32,7 +35,8 @@ function connect(sock) {
       send: (o) => { if (!closed) c.write(frame(1, JSON.stringify(o))); },
       on: (f) => handlers.push(f),
       onClose: (f) => closers.push(f),
-      close: () => { if (!closed) { c.write(frame(8, '')); c.end(); } closed = true; },
+      // Say goodbye, then drop the socket rather than wait on a daemon that may never close its end.
+      close: () => { if (!closed) { c.end(frame(8, '')); shut(new Error('codex connection closed')); } },
     };
     c.on('connect', () => c.write(`GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${crypto.randomBytes(16).toString('base64')}\r\nSec-WebSocket-Version: 13\r\n\r\n`));
     c.on('data', (d) => {
@@ -42,6 +46,7 @@ function connect(sock) {
         if (i < 0) return;
         if (!/^HTTP\/1\.1 101/.test(buf.slice(0, i).toString())) return shut(new Error('codex daemon refused the WebSocket upgrade'));
         open = true;
+        clearTimeout(timer);
         buf = buf.slice(i + 4);
         res(api);
       }
@@ -97,12 +102,15 @@ async function session({ sock, timeoutMs = 15000 } = {}) {
     }
     throw err;
   }
-  const ws = await connect(sock);
+  const ws = await connect(sock, timeoutMs);
   let id = 0;
   const pend = new Map();
-  ws.on((m) => { const p = pend.get(m.id); if (p) { pend.delete(m.id); clearTimeout(p.timer); p.resolve(m); } });
-  ws.onClose((err) => { for (const p of pend.values()) { clearTimeout(p.timer); p.reject(err); } pend.clear(); });
+  let dead = null;
+  // Only responses settle a call: a request from the daemon can carry an id that collides with ours.
+  ws.on((m) => { if (m.method) return; const p = pend.get(m.id); if (p) { pend.delete(m.id); clearTimeout(p.timer); p.resolve(m); } });
+  ws.onClose((err) => { dead = err; for (const p of pend.values()) { clearTimeout(p.timer); p.reject(err); } pend.clear(); });
   const call = (method, params) => new Promise((resolve, reject) => {
+    if (dead) return reject(dead);
     const i = ++id;
     const timer = setTimeout(() => { pend.delete(i); reject(new Error(`codex ${method} timed out`)); }, timeoutMs);
     pend.set(i, { resolve, reject, timer });
@@ -115,4 +123,25 @@ async function session({ sock, timeoutMs = 15000 } = {}) {
   return { call, close: () => ws.close() };
 }
 
-module.exports = { connect, daemonSock, daemonSocks, session };
+// The thread ids the daemons have loaded, i.e. open in a TUI or closed less than a minute or so ago. A socket nobody
+// answers on, such as a dead daemon's or a helper's, has no threads. Null when the answer is unknown: no daemon
+// answered, or one answered with an error.
+async function loadedThreads(timeoutMs = 3000) {
+  let socks;
+  try { socks = daemonSocks(); } catch { return null; }
+  const all = new Set();
+  let answered = false;
+  for (const sock of socks) {
+    let s;
+    try { s = await session({ sock, timeoutMs }); } catch { continue; }
+    try {
+      const data = (await s.call('thread/loaded/list', {})).result?.data;
+      if (!Array.isArray(data)) return null;
+      for (const id of data) all.add(id);
+      answered = true;
+    } catch { return null; } finally { s.close(); }
+  }
+  return answered ? all : null;
+}
+
+module.exports = { connect, daemonSock, daemonSocks, session, loadedThreads };

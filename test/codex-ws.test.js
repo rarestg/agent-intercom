@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
-const { session } = require('../codex-ws.js');
+const { session, loadedThreads } = require('../codex-ws.js');
 const { fakeDaemon, frame, send } = require('./fake-codex.js');
 
 const tmp = fs.mkdtempSync('/tmp/am-ws-');
@@ -38,6 +38,21 @@ test('a dropped connection rejects pending calls instead of hanging', async () =
   d.close();
 });
 
+test('a daemon request with the same id does not answer our call, and a closed session rejects at once', async () => {
+  const d = fakeDaemon(dsock(), (m, c) => {
+    if (m.method === 'initialize') return send(c, { id: m.id, result: {} });
+    send(c, { id: m.id, method: 'item/commandExecution/requestApproval', params: {} }); // the daemon asks us something
+    send(c, { id: m.id, result: { data: ['real'] } });
+  });
+  const s = await session({ sock: d.sock });
+  assert.deepStrictEqual((await s.call('thread/loaded/list', {})).result.data, ['real']);
+  s.close();
+  const t = Date.now();
+  await assert.rejects(s.call('thread/loaded/list', {}), /closed/);
+  assert.ok(Date.now() - t < 1000, 'no wait for the call timeout');
+  d.close();
+});
+
 test('a call with no reply times out', async () => {
   const d = fakeDaemon(dsock(), (m, c) => { if (m.method === 'initialize') send(c, { id: m.id, result: {} }); });
   const s = await session({ sock: d.sock, timeoutMs: 200 });
@@ -46,7 +61,7 @@ test('a call with no reply times out', async () => {
   d.close();
 });
 
-test('session() skips daemon sockets that close the connection', async () => {
+test('session() and loadedThreads() skip daemon sockets that close the connection', async () => {
   const dir = fs.mkdtempSync(path.join(tmp, 'dd-'));
   // Tried first because it has the lock file, but drops every connection like a stale or helper socket.
   const stale = net.createServer((c) => c.destroy()).listen(path.join(dir, 'a'));
@@ -57,6 +72,7 @@ test('session() skips daemon sockets that close the connection', async () => {
     const s = await session();
     assert.deepStrictEqual((await s.call('thread/loaded/list', {})).result.data, ['ok']);
     s.close();
+    assert.deepStrictEqual([...(await loadedThreads(500))], ['ok'], 'a dead socket next to the live one is not "unknown"');
   } finally {
     delete process.env.CODEX_DAEMON_DIR;
     stale.close();
@@ -65,3 +81,11 @@ test('session() skips daemon sockets that close the connection', async () => {
 });
 
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+test('a socket that never answers the WebSocket upgrade times out', async () => {
+  const sock = dsock();
+  const silent = net.createServer(() => {}).listen(sock);
+  await new Promise((r) => silent.once('listening', r));
+  await assert.rejects(session({ sock, timeoutMs: 200 }), /handshake timed out/);
+  silent.close();
+});

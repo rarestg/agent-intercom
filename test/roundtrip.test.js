@@ -6,10 +6,17 @@ const os = require('node:os');
 const path = require('node:path');
 
 const SERVER = path.join(__dirname, '..', 'server.js');
+const { fakeDaemon, send: daemonReply } = require('./fake-codex.js');
 
 // Minimal MCP stdio client: one server process per agent name.
-function client(name, dir) {
-  const p = spawn('node', [SERVER], { env: { ...process.env, AGENT_NAME: name, AGENT_MAIL_DIR: dir } });
+const spawnClient = (name, dir, env) => client(name, dir, dir, env);
+
+// CLAUDE_CONFIG_DIR defaults to the mailbox dir, which has no session registry, so a test run from inside a real
+// Claude Code session doesn't pick up that session's name.
+function client(name, dir, claudeDir = dir, env = {}) {
+  // CODEX_DAEMON_DIR points at nothing unless a test passes a fake daemon, so the real one is never asked.
+  const p = spawn('node', [SERVER], { env: { ...process.env, AGENT_NAME: name, AGENT_MAIL_DIR: dir, CLAUDE_CONFIG_DIR: claudeDir,
+    CODEX_DAEMON_DIR: path.join(dir, 'no-codex-daemon'), ...env } });
   let buf = '';
   const waiting = new Map();
   p.stdout.on('data', (d) => {
@@ -30,8 +37,9 @@ function client(name, dir) {
   return {
     init: () => rpc('initialize', {}),
     list: () => rpc('tools/list', {}),
-    call: async (tool, args = {}) => (await rpc('tools/call', { name: tool, arguments: args })).result,
+    call: async (tool, args = {}, meta) => (await rpc('tools/call', { name: tool, arguments: args, ...(meta && { _meta: meta }) })).result,
     close: () => p.kill(),
+    proc: p,
   };
 }
 
@@ -41,6 +49,7 @@ test('claude and codex exchange messages', async () => {
   const codex = client('codex', dir);
   await claude.init();
   await codex.init();
+  await codex.call('mail_peers'); // a codex server registers on its first tool call
 
   const tools = (await claude.list()).result.tools.map((t) => t.name);
   assert.deepStrictEqual(tools, ['mail_send', 'mail_check', 'mail_peers']);
@@ -75,12 +84,12 @@ test('rejects recipients that would leave the mailbox', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
   const a = client('a', dir);
   await a.init();
-  for (const to of ['..', '.', '.hidden', 'a..b']) {
+  for (const to of ['..', '.', '.hidden', 'a..b', 'claude/advisor', 'code x']) {
     const r = await a.call('mail_send', { to, body: 'x' });
     assert.strictEqual(r.isError, true, to);
   }
   assert.ok(!fs.existsSync(path.join(dir, '..', 'inbox')) || !fs.readdirSync(path.join(dir, '..', 'inbox')).length);
-  assert.match((await a.call('mail_send', { to: 'claude.my-session', body: 'x' })).content[0].text, /sent/);
+  assert.match((await a.call('mail_send', { to: 'a', body: 'x' })).content[0].text, /^sent /);
   a.close();
 });
 
@@ -102,4 +111,195 @@ test('mail_peers lists agent folders only', async () => {
   assert.match(text, /^a \(you\)/m);
   assert.doesNotMatch(text, /^bin/m);
   a.close();
+});
+
+test('a claude server takes its session name from the Claude Code registry', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
+  const cfg = path.join(dir, 'cfg');
+  const reg = path.join(cfg, 'sessions', `${process.pid}.json`); // the server's parent is this test process
+  fs.mkdirSync(path.dirname(reg), { recursive: true });
+  fs.writeFileSync(reg, JSON.stringify({ pid: process.pid, name: 'advisor' }));
+  const claude = client('claude', dir, cfg);
+  const codex = client('codex', dir);
+  await claude.init();
+  await codex.init();
+  await codex.call('mail_peers');
+
+  assert.match((await claude.call('mail_peers')).content[0].text, /^claude\.advisor \(you\)/m);
+  await claude.call('mail_send', { to: 'codex', body: 'hi' });
+  assert.match((await codex.call('mail_check')).content[0].text, /from claude\.advisor/);
+  await codex.call('mail_send', { to: 'claude.advisor', body: 'back' });
+  assert.match((await claude.call('mail_check')).content[0].text, /back/);
+
+  // /rename moves the session to a new mailbox, names are cleaned to mailbox-safe characters, and mail still
+  // unread under the old name comes along.
+  await codex.call('mail_send', { to: 'claude.advisor', body: 'sent before the rename' });
+  // Mail already waiting under the new name, e.g. from before a restart, so the new mailbox already exists.
+  fs.mkdirSync(path.join(dir, 'claude.lead-dev', 'inbox'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'claude.lead-dev', 'inbox', '1-early.json'),
+    JSON.stringify({ id: '1-early', from: 'codex', to: 'claude.lead-dev', body: 'sent to the new name early' }));
+  fs.writeFileSync(reg, JSON.stringify({ pid: process.pid, name: 'lead dev' }));
+  const peers = (await claude.call('mail_peers')).content[0].text;
+  assert.match(peers, /^claude\.lead-dev \(you\)/m);
+  assert.doesNotMatch(peers, /claude\.advisor/);
+  const mail = (await claude.call('mail_check')).content[0].text;
+  assert.match(mail, /sent before the rename/);
+  assert.match(mail, /sent to the new name early/);
+  assert.ok(!fs.existsSync(path.join(dir, 'claude.advisor')), 'old mailbox removed');
+
+  // A registry that can't be read for a moment is not a rename: the session keeps its name and its mail.
+  await codex.call('mail_send', { to: 'claude.lead-dev', body: 'still yours' });
+  fs.rmSync(reg);
+  assert.match((await claude.call('mail_peers')).content[0].text, /^claude\.lead-dev \(you\)/m);
+  assert.match((await claude.call('mail_check')).content[0].text, /still yours/);
+
+  claude.close();
+  codex.close();
+});
+
+test('mail to an agent without an open session fails and says it is offline', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
+  fs.chmodSync(dir, 0o755); // mkdtemp makes it private already; the server has to do that itself
+  const claude = client('claude', dir);
+  const codex = client('codex', dir);
+  await claude.init();
+  await codex.init();
+  await codex.call('mail_peers');
+
+  assert.match((await claude.call('mail_peers')).content[0].text, /^codex - online/m);
+  // A suffix no session registered is not online, even with a codex server running.
+  assert.match((await claude.call('mail_send', { to: 'codex.019f', body: 'x' })).content[0].text, /not online/);
+
+  const exited = new Promise((r) => codex.proc.once('exit', r));
+  codex.close();
+  await exited;
+  const r = await claude.call('mail_send', { to: 'codex', body: 'anyone there?' });
+  assert.strictEqual(r.isError, true);
+  assert.match(r.content[0].text, /"codex" is not online/);
+  assert.match((await claude.call('mail_peers')).content[0].text, /^codex - offline/m);
+  assert.strictEqual(fs.readdirSync(path.join(dir, 'codex', 'inbox')).length, 0, 'nothing queued');
+  assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'codex', 'pids')), [], 'a server stopped by SIGTERM removes its pid');
+  assert.strictEqual(fs.statSync(dir).mode & 0o777, 0o700, 'only this user can read the mail');
+
+  const nobody = await claude.call('mail_send', { to: 'nobody', body: 'x' });
+  assert.match(nobody.content[0].text, /not online/);
+  assert.ok(!fs.existsSync(path.join(dir, 'nobody')), 'no mailbox created for an unknown name');
+  claude.close();
+});
+
+test('a live Claude session without its own server still counts as online', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
+  const cfg = path.join(dir, 'cfg');
+  fs.mkdirSync(path.join(cfg, 'sessions'), { recursive: true });
+  const sock = path.join(dir, 'old-timer.sock'); // push needs the session's socket, so it has to exist
+  fs.writeFileSync(sock, '');
+  fs.writeFileSync(path.join(cfg, 'sessions', '1.json'), JSON.stringify({ pid: process.pid, name: 'old-timer', messagingSocketPath: sock }));
+  const codex = client('codex', dir, cfg);
+  await codex.init();
+  assert.match((await codex.call('mail_send', { to: 'claude.old-timer', body: 'hi' })).content[0].text, /^sent /);
+  assert.match((await codex.call('mail_send', { to: 'claude.gone', body: 'hi' })).content[0].text, /not online/);
+  // A registry entry whose socket is gone can't take a push.
+  fs.writeFileSync(path.join(cfg, 'sessions', '2.json'), JSON.stringify({ pid: process.pid, name: 'no-socket', messagingSocketPath: path.join(dir, 'missing.sock') }));
+  assert.match((await codex.call('mail_send', { to: 'claude.no-socket', body: 'hi' })).content[0].text, /not online/);
+  codex.close();
+});
+
+test('each Codex thread gets its own mailbox from the thread id in _meta', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
+  const codexHome = path.join(dir, 'codex-home');
+  fs.mkdirSync(codexHome);
+  const A = '01a245d2-37e6-70b1-a694-99a84b6d0657', B = '01a245d2-2a4d-7d23-b976-60ca56df9492';
+  const C = '01a245d2-9999-7d23-b976-000011110657'; // same last 4 as A, so it gets 8
+  fs.writeFileSync(path.join(codexHome, 'session_index.jsonl'),
+    `{"id":"${A}","thread_name":"first title"}\n{"id":"${A}","thread_name":"Fix the parser"}\n`);
+  // A fake Codex daemon that has threads A, B and C loaded until a TUI "closes".
+  const daemonDir = path.join(dir, 'daemon');
+  fs.mkdirSync(daemonDir);
+  const loaded = new Set();
+  const daemon = fakeDaemon(path.join(daemonDir, 'd.sock'), (m, c) => {
+    if (m.method === 'initialize') return daemonReply(c, { id: m.id, result: {} });
+    if (m.method === 'thread/loaded/list') daemonReply(c, { id: m.id, result: { data: [...loaded] } });
+  });
+  loaded.add(A).add(B).add(C);
+  const codex = spawnClient('codex', dir, { CODEX_HOME: codexHome, CODEX_DAEMON_DIR: daemonDir });
+  const claude = spawnClient('claude', dir, { CODEX_DAEMON_DIR: daemonDir });
+  await codex.init();
+  await claude.init();
+
+  assert.doesNotMatch((await claude.call('mail_peers')).content[0].text, /codex/, 'no thread has called yet');
+  assert.match((await codex.call('mail_peers', {}, { threadId: A })).content[0].text, /^codex\.0657 \(you\) - online, "Fix the parser"/m);
+  await codex.call('mail_peers', {}, { threadId: B });
+  assert.match((await codex.call('mail_peers', {}, { threadId: C })).content[0].text, /^codex\.11110657 \(you\)/m);
+
+  await claude.call('mail_send', { to: 'codex.0657', body: 'for A' });
+  await claude.call('mail_send', { to: 'codex.9492', body: 'for B' });
+  const a = (await codex.call('mail_check', {}, { threadId: A })).content[0].text;
+  assert.match(a, /for A/);
+  assert.doesNotMatch(a, /for B/);
+  assert.match((await codex.call('mail_check', {}, { threadId: B })).content[0].text, /for B/);
+  await codex.call('mail_send', { to: 'claude', body: 'hi' }, { threadId: B });
+  assert.match((await claude.call('mail_check')).content[0].text, /from codex\.9492/);
+
+  // B's TUI closed and the daemon unloaded it: B is offline while the shared server still runs for A.
+  loaded.delete(B);
+  const r = await claude.call('mail_send', { to: 'codex.9492', body: 'too late' });
+  assert.match(r.content[0].text, /not online/);
+  const peers = (await codex.call('mail_peers', {}, { threadId: A })).content[0].text;
+  assert.match(peers, /^codex\.9492 - offline/m);
+  assert.match(peers, /^codex\.0657 \(you\) - online/m);
+  codex.close();
+  claude.close();
+  daemon.close();
+});
+
+test('each agy conversation gets its own mailbox from its registered conversation id', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
+  // agy-register.sh writes <mailbox>/gemini/sessions/<agy pid>.json; this test process stands in for agy.
+  const sessions = path.join(dir, 'gemini', 'sessions');
+  fs.mkdirSync(sessions, { recursive: true });
+  const reg = (conv) => fs.writeFileSync(path.join(sessions, `${process.pid}.json`), JSON.stringify({ pid: process.pid, conversationId: conv }));
+  // Titles come from agy's conversation summaries database under $HOME. node:sqlite needs Node 22.5 or newer.
+  let sqlite = null;
+  try { sqlite = require('node:sqlite'); } catch {}
+  if (sqlite) {
+    const db = path.join(dir, '.gemini', 'antigravity-cli');
+    fs.mkdirSync(db, { recursive: true });
+    const d = new sqlite.DatabaseSync(path.join(db, 'conversation_summaries.db'));
+    d.exec("CREATE TABLE conversation_summaries (conversation_id text, title text); INSERT INTO conversation_summaries VALUES ('cf0da753-36214f5ab48c', 'List Your Peers')");
+    d.close();
+  }
+
+  const gemini = client('gemini', dir, dir, { HOME: dir });
+  const claude = client('claude', dir);
+  await gemini.init();
+  await claude.init();
+  reg('cf0da753-36214f5ab48c');
+  let peers = (await gemini.call('mail_peers')).content[0].text;
+  assert.match(peers, sqlite ? /^gemini\.b48c \(you\) - online, "List Your Peers"/m : /^gemini\.b48c \(you\) - online/m);
+  assert.match(peers, /^gemini - offline/m, 'the server left the shared mailbox once its conversation was known');
+
+  assert.match((await claude.call('mail_send', { to: 'gemini.b48c', body: 'hi b48c' })).content[0].text, /^sent /);
+  assert.match((await gemini.call('mail_check')).content[0].text, /hi b48c/);
+
+  // The same agy process moves on to another conversation: the old mailbox goes offline at once.
+  reg('6af1e1c7-ceff4d82b1b8');
+  assert.match((await claude.call('mail_send', { to: 'gemini.b48c', body: 'late' })).content[0].text, /not online/);
+  peers = (await gemini.call('mail_peers')).content[0].text;
+  assert.match(peers, /^gemini\.b1b8 \(you\) - online/m);
+  assert.match(peers, /^gemini\.b48c - offline/m);
+
+  gemini.close();
+  claude.close();
+});
+
+test('a Codex thread keeps its longer name when the shorter one it collided with is deleted', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
+  const codex = client('codex', dir);
+  await codex.init();
+  const peers = async (threadId) => (await codex.call('mail_peers', {}, { threadId })).content[0].text;
+  assert.match(await peers('aaaa1111-0000-beef'), /^codex\.beef \(you\)/m);
+  assert.match(await peers('bbbb2222-1111-beef'), /^codex\.111-beef \(you\)/m);
+  fs.rmSync(path.join(dir, 'codex.beef'), { recursive: true }); // the push daemon's cleanup removed it
+  assert.match(await peers('bbbb2222-1111-beef'), /^codex\.111-beef \(you\)/m);
+  codex.close();
 });

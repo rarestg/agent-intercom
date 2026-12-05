@@ -3,7 +3,7 @@
 // recipient's live session instead of waiting for it to poll mail_check.
 //   claude[.<session-name>]  -> Claude Code peer socket (/tmp/cc-socks/<pid>.sock, same path SendMessage uses)
 //   codex[.<thread-id-prefix>] -> codex app-server daemon, turn/start (or turn/steer if a turn is running)
-//   gemini[.<conversation-prefix>] -> agy `agentapi send-message` (sessions self-register via agy-register.sh)
+//   gemini[.<conversation id start or end>] -> agy `agentapi send-message` (sessions self-register via agy-register.sh)
 // No live session -> the file stays in the inbox and the agent reads it with mail_check as before.
 // A message is claimed (renamed to <id>.json.pushing, which mail_check ignores) before it is pushed, so it is
 // delivered once: either by the push or by mail_check, never both.
@@ -15,6 +15,7 @@ const net = require('net');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
+const { loadedThreads } = require('./codex-ws.js');
 
 const ROOT = process.env.AGENT_MAIL_DIR || path.join(os.homedir(), '.agent-mail');
 const CLAUDE_SESSIONS = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'sessions');
@@ -25,8 +26,8 @@ const routes = () => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, '
 const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } };
 
 function pick(list, want, match) {
-  if (want) return list.find((s) => match(s, want));
-  return list.sort((a, b) => b.t - a.t)[0];
+  list.sort((a, b) => b.t - a.t); // most recently active first, also among several matches
+  return want ? list.find((s) => match(s, want)) : list[0];
 }
 
 function render(m) {
@@ -93,7 +94,7 @@ async function codexTarget(want) {
       const t = r.result?.thread;
       if (t && !t.ephemeral) threads.push({ ...t, t: t.updatedAt || 0 });
     }
-    const th = pick(threads, want, (t, w) => t.id.startsWith(w));
+    const th = pick(threads, want, (t, w) => t.id.startsWith(w) || t.id.endsWith(w)); // codex.<id start> or codex.<id end>
     if (!th) { s.close(); return null; }
     return {
       close: s.close,
@@ -145,25 +146,34 @@ function agyPush(sess, m) {
 
 async function target(kind, want) {
   if (kind === 'claude') {
-    const s = pick(claudeSessions(), want, (x, w) => x.name === w || x.sessionId?.startsWith(w));
+    const s = pick(claudeSessions(), want, (x, w) => x.name === w || x.name?.replace(/[^\w-]+/g, '-') === w || x.sessionId?.startsWith(w));
     return s && { push: (m) => claudePush(s, m) };
   }
   if (kind === 'codex') return codexTarget(want);
   if (kind === 'gemini') {
-    const s = pick(agySessions(), want, (x, w) => x.conversationId.startsWith(w));
+    const s = pick(agySessions(), want, (x, w) => x.conversationId.startsWith(w) || x.conversationId.endsWith(w));
     return s && { push: (m) => agyPush(s, m) };
   }
   return null;
 }
 
-// Push one inbox file. Throws on a failed push, after putting the file back in the inbox.
+// Push one inbox file. Returns false when the mailbox has no live session. Throws on a failed push, after putting
+// the file back in the inbox.
 async function deliver(name, file) {
   const [kind, ...rest] = name.split('.');
-  const want = rest.join('.') || routes()[name] || routes()[kind];
+  // A per-session mailbox names its session's full thread or conversation id, so a short suffix never picks the wrong one.
+  let thread = null;
+  try { thread = fs.readFileSync(path.join(ROOT, name, 'thread'), 'utf8'); } catch {}
+  const want = thread || rest.join('.') || routes()[name] || routes()[kind];
   const m = readJson(file);
   if (!m) return;
   const t = await target(kind, want);
-  if (!t) return log(`${m.id} -> ${name}: no live session, left in inbox`);
+  if (!t) {
+    if (!waiting.has(file)) log(`${m.id} -> ${name}: no live session, left in inbox`);
+    waiting.add(file); // log once; the sweep keeps retrying quietly until a session opens
+    return false;
+  }
+  waiting.delete(file);
   const claimed = `${file}.pushing`;
   try {
     try { fs.renameSync(file, claimed); } catch { return; } // mail_check took it first
@@ -180,6 +190,7 @@ const RETRY_MS = Number(process.env.AGENT_MAIL_RETRY_MS) || 30000;
 const busy = new Set();
 const again = new Set();
 const backoff = new Map(); // file -> time before which a failed push is not retried
+const waiting = new Set(); // files already logged as having no live session
 async function scan(name) {
   if (busy.has(name)) { again.add(name); return; }
   busy.add(name);
@@ -193,8 +204,9 @@ async function scan(name) {
         const file = path.join(inbox, f);
         if ((backoff.get(file) || 0) > Date.now()) continue;
         try {
-          await deliver(name, file);
+          const live = await deliver(name, file);
           backoff.delete(file);
+          if (live === false) break; // no session for this mailbox: the rest would only repeat the lookup
         } catch (e) {
           log(`${f} -> ${name}: push failed, retry in ${RETRY_MS / 1000}s: ${e.message}`);
           backoff.set(file, Date.now() + RETRY_MS);
@@ -213,9 +225,39 @@ function recoverClaims(name) {
   for (const f of files) try { fs.renameSync(path.join(inbox, f), path.join(inbox, f.slice(0, -'.pushing'.length))); } catch {}
 }
 
+// Per-session mailboxes (claude.<name>, codex.<id>, gemini.<id>) pile up as sessions close. Delete one, mail and all,
+// once it has been offline for a day by this daemon's hourly checks. Offline: no running server holds it, no live
+// Claude session has its name and, for a Codex thread, the daemon no longer has the thread loaded. A restart of this
+// daemon starts the day over.
+const PRUNE_AFTER_MS = 24 * 3600 * 1000;
+const offlineSince = new Map();
+async function prune(now = Date.now()) {
+  const loaded = await loadedThreads();
+  const claude = new Set(claudeSessions().map((s) => `claude.${s.name?.replace(/[^\w-]+/g, '-')}`));
+  for (const n of fs.readdirSync(ROOT)) {
+    const d = path.join(ROOT, n);
+    if (!/^(claude|codex|gemini)\.[\w.-]+$/.test(n) || !fs.existsSync(path.join(d, 'inbox')) || fs.existsSync(path.join(d, 'remote'))) continue;
+    let pids = [];
+    try { pids = fs.readdirSync(path.join(d, 'pids')); } catch {}
+    let thread = null;
+    try { thread = fs.readFileSync(path.join(d, 'thread'), 'utf8'); } catch {}
+    const served = pids.some((p) => alive(Number(p)));
+    const live = n.startsWith('codex.') && thread && loaded ? served && loaded.has(thread) : served || claude.has(n);
+    if (live) { offlineSince.delete(n); continue; }
+    // A session that came and went between checks, or mail that arrived since, starts the day over.
+    const changed = Math.max(...['inbox', 'pids'].map((f) => { try { return fs.statSync(path.join(d, f)).mtimeMs; } catch { return 0; } }));
+    if (!offlineSince.has(n) || changed > offlineSince.get(n)) offlineSince.set(n, Math.max(now, changed));
+    if (now - offlineSince.get(n) < PRUNE_AFTER_MS) continue;
+    fs.rmSync(d, { recursive: true, force: true });
+    offlineSince.delete(n);
+    log(`deleted mailbox ${n}: offline for a day`);
+  }
+}
+
 function main() {
-  fs.mkdirSync(ROOT, { recursive: true });
-  const local = (n) => /^(claude|codex|gemini)(\.|$)/.test(n);
+  fs.mkdirSync(ROOT, { recursive: true, mode: 0o700 });
+  // A mailbox bridge.sh marked remote belongs to another machine: the bridge carries its mail there.
+  const local = (n) => /^(claude|codex|gemini)(\.|$)/.test(n) && !fs.existsSync(path.join(ROOT, n, 'remote'));
   for (const n of fs.readdirSync(ROOT)) if (local(n)) recoverClaims(n);
   let watcher;
   try {
@@ -224,7 +266,9 @@ function main() {
       const parts = rel.split(path.sep);
       if (parts[1] === 'inbox' && rel.endsWith('.json') && local(parts[0])) setTimeout(() => scan(parts[0]), 150);
       // An agy session just registered: flush gemini mail that was waiting for one.
-      if (parts[0] === 'gemini' && parts[1] === 'sessions' && rel.endsWith('.json')) setTimeout(() => scan('gemini'), 150);
+      if (parts[0] === 'gemini' && parts[1] === 'sessions' && rel.endsWith('.json')) {
+        setTimeout(() => { for (const n of fs.readdirSync(ROOT)) if (/^gemini(\.|$)/.test(n)) scan(n); }, 150);
+      }
     });
   } catch (e) {
     // Recursive fs.watch needs Node 20+ on Linux.
@@ -232,11 +276,20 @@ function main() {
     process.exit(1);
   }
   watcher.on('error', (e) => { console.error(`agent-intercom pushd: watch failed: ${e.message}`); process.exit(1); });
-  // Mail that arrived while the daemon was down.
-  for (const n of fs.readdirSync(ROOT)) if (local(n)) scan(n);
+  // Mail that arrived while the daemon was down, then a slow sweep: it delivers mail that was waiting for a session
+  // to open, and catches files the recursive watch can miss in a mailbox created a moment earlier.
+  const sweep = () => {
+    for (const f of [...backoff.keys(), ...waiting]) if (!fs.existsSync(f)) { backoff.delete(f); waiting.delete(f); }
+    for (const n of fs.readdirSync(ROOT)) if (local(n)) scan(n);
+  };
+  sweep();
+  setInterval(sweep, 15000);
+  const cleanup = () => prune().catch((e) => log(`mailbox cleanup failed: ${e.message}`));
+  cleanup();
+  setInterval(cleanup, 3600 * 1000);
   log(`agent-intercom pushd watching ${ROOT}`);
 }
 
 if (require.main === module) main();
 
-module.exports = { deliver, scan, render, main, recoverClaims };
+module.exports = { deliver, scan, render, main, recoverClaims, prune };

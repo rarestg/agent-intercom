@@ -5,29 +5,186 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const { execFileSync } = require('child_process');
+const { loadedThreads } = require('./codex-ws.js');
 
 const ROOT = process.env.AGENT_MAIL_DIR || path.join(os.homedir(), '.agent-mail');
 // Names become directory names under ROOT: dot-separated segments of [A-Za-z0-9_-], so "." and ".." can't escape it.
 const NAME = /^[\w-]+(\.[\w-]+)*$/;
-const ME = (process.env.AGENT_NAME || 'agent').replace(/[^\w.-]/g, '');
-if (!NAME.test(ME)) {
+const BASE = (process.env.AGENT_NAME || 'agent').replace(/[^\w.-]/g, '');
+if (!NAME.test(BASE)) {
   console.error(`agent-intercom: invalid AGENT_NAME "${process.env.AGENT_NAME}"`);
   process.exit(1);
 }
 const dir = (name, sub) => path.join(ROOT, name, sub);
 const ensure = (p) => fs.mkdirSync(p, { recursive: true });
-ensure(dir(ME, 'inbox'));
-ensure(dir(ME, 'read'));
-fs.writeFileSync(path.join(ROOT, ME, 'alive'), String(Date.now()));
+// Mail is private to this user: nobody else can list or read anything below ROOT.
+ensure(ROOT);
+try { fs.chmodSync(ROOT, 0o700); } catch {}
+
+// AGENT_NAME "claude" becomes claude.<session name>, the name /list-agents shows, so every Claude Code session
+// gets its own mailbox and the push daemon can reach it. Re-read on each call so a /rename takes effect.
+const CLAUDE_SESSIONS = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'sessions');
+const cleanName = (s) => s.replace(/[^\w-]+/g, '-');
+// The process ancestry never changes, so walk it once. Which ancestor has a registry file is checked per call.
+let ancestors = null;
+function agentAncestors() {
+  if (ancestors) return ancestors;
+  ancestors = [];
+  let pid = process.ppid;
+  for (let i = 0; i < 5 && pid > 1; i++) {
+    ancestors.push(pid);
+    try { pid = Number(execFileSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8' }).trim()); } catch { break; }
+  }
+  return ancestors;
+}
+// Codex runs one server for all its threads and names the calling thread in each tool call's _meta.threadId, so a
+// Codex mailbox is codex.<last 4 characters of the thread id>, or 8 if another thread already has those 4.
+// agy runs one server per session, and agy-register.sh records the session's conversation id in
+// <base>/sessions/<agy pid>.json, so an agy mailbox is gemini.<last 4 of the conversation id> the same way.
+// A name this id already owns wins, so the id keeps its address when a shorter one frees up.
+const shortName = (base, id) => {
+  const names = [4, 8, id.length].map((n) => `${base}.${id.slice(-n)}`);
+  const owner = (name) => { try { return fs.readFileSync(path.join(ROOT, name, 'thread'), 'utf8'); } catch { return null; } };
+  return names.find((name) => owner(name) === id) || names.find((name) => !owner(name)) || names[2];
+};
+
+const seen = new Set(); // mailboxes this server has registered its pid in
+// Runs on every tool call, so a mailbox the push daemon's cleanup removed comes back on the session's next call.
+function register(name, thread) {
+  ensure(dir(name, 'inbox'));
+  ensure(dir(name, 'read'));
+  ensure(dir(name, 'pids'));
+  if (!seen.has(name)) fs.writeFileSync(path.join(ROOT, name, 'alive'), String(Date.now()));
+  fs.writeFileSync(path.join(ROOT, name, 'pids', String(process.pid)), '');
+  // The push daemon reads this to find the session, so it is only ever replaced whole, never seen half-written.
+  const owner = path.join(ROOT, name, 'thread');
+  let cur = null;
+  try { cur = fs.readFileSync(owner, 'utf8'); } catch {}
+  if (thread && cur !== thread) { fs.writeFileSync(`${owner}.${process.pid}.tmp`, thread); fs.renameSync(`${owner}.${process.pid}.tmp`, owner); }
+  seen.add(name);
+}
+
+const agyFile = (pid) => path.join(ROOT, BASE, 'sessions', `${pid}.json`);
+let agyName = null;
+let agyConv = null;
+let claudeName = null;
+function me(meta) {
+  if (BASE === 'codex' && /^[\w-]+$/.test(meta?.threadId || '')) {
+    const name = shortName('codex', meta.threadId);
+    register(name, meta.threadId);
+    return name;
+  }
+  if (BASE !== 'claude') {
+    let conv = null;
+    for (const pid of agentAncestors()) {
+      try { conv = JSON.parse(fs.readFileSync(agyFile(pid), 'utf8')).conversationId; break; } catch {}
+    }
+    if (!/^[\w-]+$/.test(conv || '')) conv = agyConv; // unregistered or unreadable: keep the conversation we have
+    const name = conv ? shortName(BASE, conv) : BASE;
+    // A new conversation in the same agy process: this server no longer serves the previous mailbox.
+    if (agyName && name !== agyName) { fs.rmSync(path.join(ROOT, agyName, 'pids', String(process.pid)), { force: true }); seen.delete(agyName); }
+    register(name, conv || undefined);
+    agyName = name;
+    agyConv = conv;
+    return name;
+  }
+  let s = null;
+  for (const pid of agentAncestors()) {
+    try { s = JSON.parse(fs.readFileSync(path.join(CLAUDE_SESSIONS, `${pid}.json`), 'utf8')).name; break; } catch {}
+  }
+  // An unreadable registry is not a rename: keep the session name we already have.
+  const name = s && cleanName(s) ? `claude.${cleanName(s)}` : claudeName || BASE;
+  register(name);
+  if (name !== claudeName) {
+    // After a /rename, move the old mailbox's mail over file by file, then drop the old mailbox if nothing is left in
+    // it, such as a push in flight (.pushing) or a send being written (.tmp).
+    const old = claudeName?.startsWith('claude.') && path.join(ROOT, claudeName);
+    if (old) {
+      fs.rmSync(path.join(old, 'pids', String(process.pid)), { force: true });
+      seen.delete(claudeName);
+      for (const sub of ['inbox', 'read']) {
+        let files = [];
+        try { files = fs.readdirSync(path.join(old, sub)).filter((f) => f.endsWith('.json')); } catch {}
+        for (const f of files) try { fs.renameSync(path.join(old, sub, f), path.join(dir(name, sub), f)); } catch {}
+      }
+      // Only empty directories are removed, so a message that lands mid-cleanup keeps the old inbox and survives.
+      try {
+        fs.rmdirSync(path.join(old, 'inbox'));
+        fs.rmdirSync(path.join(old, 'read'));
+        fs.rmSync(path.join(old, 'alive'), { force: true });
+        fs.rmdirSync(path.join(old, 'pids'));
+        fs.rmdirSync(old);
+      } catch {}
+    }
+    claudeName = name;
+  }
+  return name;
+}
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => process.exit(0)); // so the exit cleanup runs
+process.on('exit', () => { for (const n of seen) try { fs.rmSync(path.join(ROOT, n, 'pids', String(process.pid)), { force: true }); } catch {} });
+
+// Online means a session's server is running for the mailbox: each server leaves its pid in <mailbox>/pids while
+// it runs. codex.<thread> and gemini.<conversation> are served by the codex or gemini server, so check that too.
+function running(name) {
+  let pids = [];
+  try { pids = fs.readdirSync(dir(name, 'pids')); } catch {}
+  // EPERM means another user's process now has the pid: this user's server is gone.
+  return pids.some((p) => { try { process.kill(Number(p), 0); return true; } catch { return false; } });
+}
+// A live Claude Code session can take pushed mail even without its own server, e.g. one started before the install.
+function claudeSessionLive(name) {
+  let files = [];
+  try { files = fs.readdirSync(CLAUDE_SESSIONS).filter((f) => /^\d+\.json$/.test(f)); } catch {}
+  return files.some((f) => {
+    try {
+      const r = JSON.parse(fs.readFileSync(path.join(CLAUDE_SESSIONS, f), 'utf8'));
+      if (`claude.${cleanName(r.name || '')}` !== name || !fs.existsSync(r.messagingSocketPath || '')) return false;
+      process.kill(r.pid, 0);
+      return true;
+    } catch { return false; }
+  });
+}
+// The Codex daemon keeps a thread loaded until about a minute after its last TUI closes, so a Codex thread mailbox
+// is online while its server runs and the daemon has the thread loaded (loadedThreads, null when unknown).
+// An agy conversation mailbox is online while its server runs and a live agy process is registered with that
+// conversation, so one whose agy process moved on to another conversation shows offline.
+function agyLive(base, conv) {
+  let files = [];
+  try { files = fs.readdirSync(path.join(ROOT, base, 'sessions')).filter((f) => /^\d+\.json$/.test(f)); } catch {}
+  return files.some((f) => {
+    try {
+      const r = JSON.parse(fs.readFileSync(path.join(ROOT, base, 'sessions', f), 'utf8'));
+      if (r.conversationId !== conv) return false;
+      process.kill(r.pid, 0);
+      return true;
+    } catch { return false; }
+  });
+}
+async function online(name, loaded) {
+  let thread = null;
+  try { thread = fs.readFileSync(path.join(ROOT, name, 'thread'), 'utf8'); } catch {}
+  if (thread) {
+    if (!running(name)) return false;
+    if (!name.startsWith('codex.')) return agyLive(name.split('.')[0], thread);
+    const threads = loaded === undefined ? await loadedThreads() : loaded;
+    return !threads || threads.has(thread);
+  }
+  if (fs.existsSync(path.join(ROOT, name, 'remote'))) return true; // bridge.sh forwards it to another machine
+  return running(name) || (name.startsWith('claude.') && claudeSessionLive(name));
+}
+// A Codex server learns its thread from the first tool call. An agy server starts before its session registers, so
+// it holds the plain gemini mailbox until a tool call finds the conversation and moves it to gemini.<id>.
+if (BASE !== 'codex') me();
 
 const TOOLS = [
   {
     name: 'mail_send',
     title: 'Send a message to another agent',
     description:
-      `Deliver a text message from you ("${ME}") to another coding agent's inbox, for example to hand off a task, ask a question or report a result. ` +
+      `Deliver a text message from you to another coding agent's inbox, for example to hand off a task, ask a question or report a result. ` +
       'Call mail_peers first if you are unsure of the recipient name. To answer a message you received from mail_check, pass its id as reply_to. ' +
-      'Each call writes one new message and never edits or removes existing mail. If the recipient has not started yet, the message waits in its inbox. ' +
+      'Each call writes one new message and never edits or removes existing mail. Sending fails if the recipient is not online, meaning it has no open session. ' +
       'Returns "sent <id> to <name>"; keep the id if you expect a reply that references it.',
     inputSchema: {
       type: 'object',
@@ -45,7 +202,7 @@ const TOOLS = [
     name: 'mail_check',
     title: 'Read new messages',
     description:
-      `Fetch the unread messages addressed to you ("${ME}"), oldest first. Use it when you expect a reply or want to see if another agent wrote to you. ` +
+      `Fetch the unread messages addressed to you, oldest first. Use it when you expect a reply or want to see if another agent wrote to you. ` +
       'Reading consumes the messages: each one is moved to your read folder and is not returned again, so act on or note what you need. ' +
       'With wait_seconds above 0 the call blocks until at least one message arrives or the time runs out. ' +
       'Returns each message as "[<id>] from <sender> (re <id>) at <time>:" followed by its body, or "no new messages". ' +
@@ -65,35 +222,33 @@ const TOOLS = [
     description:
       'List every agent name that has a mailbox here, so you know valid recipients for mail_send. ' +
       'Read-only: it changes nothing. ' +
-      'Returns one line per agent: "<name> - last started <ISO time>", or "never started" for an agent that has mail waiting but has not run yet. Your own name is marked "(you)". ' +
-      'A recent start time suggests the agent is active, but it does not guarantee a session is open right now.',
+      'Returns one line per agent: "<name> - online|offline, last started <ISO time>". Only online agents can receive mail_send. Your own name is marked "(you)".',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { title: 'List agents on the mailbox', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
 ];
 
-function send({ to, body, reply_to }) {
-  to = String(to || '').replace(/[^\w.-]/g, '');
+async function send({ to, body, reply_to }, meta) {
+  to = String(to || '');
   if (!to || !body) throw new Error('to and body are required');
   if (!NAME.test(to)) throw new Error(`invalid recipient "${to}": use letters, digits, _ and -, with optional .session suffixes`);
+  if (!(await online(to))) throw new Error(`"${to}" is not online, so the message was not sent. Call mail_peers to see who is.`);
   ensure(dir(to, 'inbox'));
   const id = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
-  const msg = { id, from: ME, to, body, reply_to: reply_to || null, sent: new Date().toISOString() };
+  const msg = { id, from: me(meta), to, body, reply_to: reply_to || null, sent: new Date().toISOString() };
   const tmp = path.join(dir(to, 'inbox'), `.${id}.tmp`);
   fs.writeFileSync(tmp, JSON.stringify(msg));
   fs.renameSync(tmp, path.join(dir(to, 'inbox'), `${id}.json`)); // atomic: reader never sees half a file
-  const alive = path.join(ROOT, to, 'alive');
-  const note = fs.existsSync(alive) ? '' : ` (no agent named "${to}" has started yet; it will see this when it does)`;
-  return `sent ${id} to ${to}${note}`;
+  return `sent ${id} to ${to}`;
 }
 
-function drain() {
-  const inbox = dir(ME, 'inbox');
+function drain(name) {
+  const inbox = dir(name, 'inbox');
   const files = fs.readdirSync(inbox).filter((f) => f.endsWith('.json')).sort();
   const msgs = [];
   for (const f of files) {
     // Rename first: whoever wins the rename (this or the push daemon's claim) is the one that delivers it.
-    const dest = path.join(dir(ME, 'read'), f);
+    const dest = path.join(dir(name, 'read'), f);
     try { fs.renameSync(path.join(inbox, f), dest); } catch { continue; }
     try { msgs.push(JSON.parse(fs.readFileSync(dest, 'utf8'))); } catch {}
   }
@@ -105,23 +260,49 @@ const fmt = (msgs) =>
     ? msgs.map((m) => `[${m.id}] from ${m.from}${m.reply_to ? ` (re ${m.reply_to})` : ''} at ${m.sent}:\n${m.body}`).join('\n\n---\n\n')
     : 'no new messages';
 
-async function check({ wait_seconds = 0 }) {
+async function check({ wait_seconds = 0 }, meta) {
+  const name = me(meta);
   const end = Date.now() + Math.min(Number(wait_seconds) || 0, 300) * 1000;
   for (;;) {
-    const msgs = drain();
+    const msgs = drain(name);
     if (msgs.length || Date.now() >= end) return fmt(msgs);
     await new Promise((r) => setTimeout(r, 400));
   }
 }
 
-function peers() {
+// Codex thread titles, e.g. "Confirm agent-intercom receipt", from Codex's session index; the last entry per id wins.
+function codexTitles() {
+  const titles = {};
+  let lines = [];
+  try { lines = fs.readFileSync(path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'session_index.jsonl'), 'utf8').split('\n'); } catch {}
+  for (const l of lines) try { const e = JSON.parse(l); if (e.thread_name) titles[e.id] = e.thread_name; } catch {}
+  return titles;
+}
+
+// agy conversation titles, e.g. "List Your Peers", from agy's conversation summaries database.
+function agyTitle(conv) {
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(path.join(os.homedir(), '.gemini', 'antigravity-cli', 'conversation_summaries.db'), { readOnly: true });
+    try { return db.prepare('SELECT title FROM conversation_summaries WHERE conversation_id = ?').get(conv)?.title; } finally { db.close(); }
+  } catch { return null; }
+}
+
+async function peers(meta) {
+  const self = me(meta); // first, so a just-renamed session's mailbox exists before the listing
+  let titles = null;
+  const loaded = await loadedThreads();
   // Only agent folders (they have an inbox); skips helpers like bin/.
-  const rows = fs.readdirSync(ROOT, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && fs.existsSync(path.join(ROOT, d.name, 'inbox'))).map((d) => {
+  const dirs = fs.readdirSync(ROOT, { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(path.join(ROOT, d.name, 'inbox')));
+  const rows = [];
+  for (const d of dirs) {
     const a = path.join(ROOT, d.name, 'alive');
     const t = fs.existsSync(a) ? new Date(Number(fs.readFileSync(a, 'utf8'))).toISOString() : 'never started';
-    return `${d.name}${d.name === ME ? ' (you)' : ''} - last started ${t}`;
-  });
+    let thread = null;
+    try { thread = fs.readFileSync(path.join(ROOT, d.name, 'thread'), 'utf8'); } catch {}
+    const title = thread && (d.name.startsWith('codex.') ? (titles ||= codexTitles())[thread] : agyTitle(thread));
+    rows.push(`${d.name}${d.name === self ? ' (you)' : ''} - ${(await online(d.name, loaded)) ? 'online' : 'offline'}${title ? `, "${title}"` : ''}, last started ${t}`);
+  }
   return rows.join('\n');
 }
 
@@ -134,16 +315,16 @@ async function handle(req) {
         protocolVersion: req.params?.protocolVersion || '2025-06-18',
         capabilities: { tools: {} },
         serverInfo: { name: 'agent-intercom', version: require('./package.json').version },
-        instructions: `You are agent "${ME}" on a mailbox shared with other coding agents. Use mail_peers to see who is there, mail_send to message one, and mail_check to read replies.`,
+        instructions: 'You are on a mailbox shared with other coding agents. Call mail_peers first: it registers this session and marks your own name "(you)". Use mail_send to message an agent and mail_check to read replies.',
       };
     case 'tools/list':
       return { tools: TOOLS };
     case 'tools/call': {
-      const { name, arguments: a = {} } = req.params;
+      const { name, arguments: a = {}, _meta: meta } = req.params;
       try {
-        if (name === 'mail_send') return text(send(a));
-        if (name === 'mail_check') return text(await check(a));
-        if (name === 'mail_peers') return text(peers());
+        if (name === 'mail_send') return text(await send(a, meta));
+        if (name === 'mail_check') return text(await check(a, meta));
+        if (name === 'mail_peers') return text(await peers(meta));
         throw new Error(`unknown tool ${name}`);
       } catch (e) {
         return { ...text(`error: ${e.message}`), isError: true };

@@ -17,7 +17,17 @@ const BEGIN = '# >>> agent-intercom (managed) >>>';
 const END = '# <<< agent-intercom (managed) <<<';
 const [cmd, ...rest] = process.argv.slice(2);
 const flag = (f) => rest.includes(f);
-const opt = (f, d) => (rest.includes(f) ? rest[rest.indexOf(f) + 1] : d);
+// Takes `--f value` or `--f=value`. A flag given without a value is an error, not a silent default.
+function opt(f, d) {
+  const eq = rest.find((a) => a.startsWith(`${f}=`));
+  if (eq) return eq.slice(f.length + 1);
+  const i = rest.indexOf(f);
+  if (i < 0) return d;
+  const v = rest[i + 1];
+  if (!v || v.startsWith('--')) { console.error(`${f} needs a value`); process.exit(1); }
+  return v;
+}
+const NAME = /^[\w-]+(\.[\w-]+)*$/; // the mailbox name rule server.js enforces
 
 // `npx agent-intercom serve` is the stable command; --local pins this checkout instead.
 function serverCommand() {
@@ -45,7 +55,7 @@ function installCodex(name) {
   if (!fs.existsSync(path.dirname(CODEX_CONFIG))) return console.log('codex: ~/.codex not found, skipped');
   const { command, args } = serverCommand();
   const cur = fs.existsSync(CODEX_CONFIG) ? fs.readFileSync(CODEX_CONFIG, 'utf8') : '';
-  if (/\[mcp_servers\.agent-mail\]/.test(stripBlock(cur))) {
+  if (/^\s*\[\s*mcp_servers\.agent-intercom\s*\]/m.test(stripBlock(cur))) {
     return console.log('codex: an unmanaged [mcp_servers.agent-intercom] block already exists, left alone');
   }
   if (cur) fs.copyFileSync(CODEX_CONFIG, `${CODEX_CONFIG}.bak-agentmail`);
@@ -77,7 +87,8 @@ function installGemini(name) {
   fs.mkdirSync(path.dirname(script), { recursive: true });
   fs.copyFileSync(path.join(__dirname, 'agy-register.sh'), script);
   fs.chmodSync(script, 0o755);
-  const hooks = fs.existsSync(AGY_HOOKS) ? JSON.parse(fs.readFileSync(AGY_HOOKS, 'utf8')) : {};
+  const hooks = readHooks();
+  if (fs.existsSync(AGY_HOOKS)) fs.copyFileSync(AGY_HOOKS, `${AGY_HOOKS}.bak`);
   const hook = [{ type: 'command', command: script, timeout: 10 }];
   hooks[HOOK_NAME] = { SessionStart: hook, PreInvocation: hook };
   fs.mkdirSync(path.dirname(AGY_HOOKS), { recursive: true });
@@ -85,10 +96,21 @@ function installGemini(name) {
   console.log(`gemini: registered as "${name}" in agy, session hook in ${AGY_HOOKS}. Restart agy.`);
 }
 
+// agy's hooks file is the user's own: stop rather than overwrite one that doesn't parse.
+function readHooks() {
+  if (!fs.existsSync(AGY_HOOKS)) return {};
+  const text = fs.readFileSync(AGY_HOOKS, 'utf8');
+  if (!text.trim()) return {};
+  try { return JSON.parse(text); } catch (e) {
+    console.error(`gemini: ${AGY_HOOKS} is not valid JSON (${e.message}); fix it and run this again`);
+    process.exit(1);
+  }
+}
+
 function uninstallGemini() {
   if (has('agy')) spawnSync('agy', ['mcp', 'remove', 'agent-intercom'], { stdio: 'inherit' });
   if (!fs.existsSync(AGY_HOOKS)) return;
-  const hooks = JSON.parse(fs.readFileSync(AGY_HOOKS, 'utf8'));
+  const hooks = readHooks();
   if (!(HOOK_NAME in hooks)) return;
   delete hooks[HOOK_NAME];
   fs.writeFileSync(AGY_HOOKS, JSON.stringify(hooks, null, 2) + '\n');
@@ -103,6 +125,8 @@ function pushInstall() {
   }
   const node = process.execPath;
   const script = path.join(__dirname, 'pushd.js');
+  const mailDir = process.env.AGENT_MAIL_DIR; // a custom mailbox has to reach the daemon too
+  const xml = (v) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const envPath = [path.dirname(node), path.join(os.homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'].join(':');
   if (process.platform === 'darwin') {
     const log = path.join(os.homedir(), 'Library', 'Logs', 'agent-intercom-pushd.log');
@@ -111,12 +135,12 @@ function pushInstall() {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>${PUSH_LABEL}</string>
-  <key>ProgramArguments</key><array><string>${node}</string><string>${script}</string></array>
+  <key>ProgramArguments</key><array><string>${xml(node)}</string><string>${xml(script)}</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>EnvironmentVariables</key><dict><key>PATH</key><string>${envPath}</string></dict>
-  <key>StandardOutPath</key><string>${log}</string>
-  <key>StandardErrorPath</key><string>${log}</string>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>${xml(envPath)}</string>${mailDir ? `<key>AGENT_MAIL_DIR</key><string>${xml(mailDir)}</string>` : ''}</dict>
+  <key>StandardOutPath</key><string>${xml(log)}</string>
+  <key>StandardErrorPath</key><string>${xml(log)}</string>
 </dict></plist>
 `);
     const uid = process.getuid();
@@ -129,14 +153,17 @@ function pushInstall() {
 Description=agent-intercom push daemon
 
 [Service]
-ExecStart=${node} ${script}
-Environment=PATH=${envPath}
-Restart=always
+ExecStart=${JSON.stringify(node)} ${JSON.stringify(script)}
+Environment=${JSON.stringify(`PATH=${envPath}`)}
+${mailDir ? `Environment=${JSON.stringify(`AGENT_MAIL_DIR=${mailDir}`)}\n` : ''}Restart=always
 
 [Install]
 WantedBy=default.target
 `);
-    const r = spawnSync('systemctl', ['--user', 'enable', '--now', 'agent-intercom-pushd.service'], { encoding: 'utf8' });
+    // Reload so an edited unit is read, and restart so a reinstall runs the new code and paths.
+    spawnSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'ignore' });
+    spawnSync('systemctl', ['--user', 'enable', 'agent-intercom-pushd.service'], { stdio: 'ignore' });
+    const r = spawnSync('systemctl', ['--user', 'restart', 'agent-intercom-pushd.service'], { encoding: 'utf8' });
     console.log(r.status === 0 ? 'push: daemon running (systemd --user agent-intercom-pushd)' : `push: systemctl failed\n${r.stderr}`);
   } else console.log(`push: no service manager support for ${process.platform}; run "agent-intercom push run" yourself`);
 }
@@ -169,7 +196,7 @@ function uninstall() {
 
 function status() {
   if (!fs.existsSync(ROOT)) return console.log(`no mailbox yet at ${ROOT}`);
-  for (const d of fs.readdirSync(ROOT, { withFileTypes: true }).filter((x) => x.isDirectory())) {
+  for (const d of fs.readdirSync(ROOT, { withFileTypes: true }).filter((x) => x.isDirectory() && fs.existsSync(path.join(ROOT, x.name, 'inbox')))) {
     const n = (s) => (fs.existsSync(path.join(ROOT, d.name, s)) ? fs.readdirSync(path.join(ROOT, d.name, s)).filter((f) => f.endsWith('.json')).length : 0);
     console.log(`${d.name}: ${n('inbox')} unread, ${n('read')} read`);
   }
@@ -201,6 +228,7 @@ switch (cmd) {
     break;
   case 'install': {
     const only = opt('--only');
+    if (only && !['claude', 'codex', 'gemini'].includes(only)) { console.error('--only takes claude, codex or gemini'); process.exit(1); }
     if (!only || only === 'claude') installClaude(opt('--claude-name', 'claude'));
     if (!only || only === 'codex') installCodex(opt('--codex-name', 'codex'));
     if (!only || only === 'gemini') installGemini(opt('--gemini-name', 'gemini'));
@@ -221,7 +249,7 @@ switch (cmd) {
     status();
     break;
   case 'watch':
-    if (!rest[0]) { console.error('usage: agent-intercom watch <name>'); process.exit(1); }
+    if (!NAME.test(rest[0] || '')) { console.error('usage: agent-intercom watch <name>, a mailbox name as mail_peers lists it'); process.exit(1); }
     watch(rest[0]);
     break;
   default:
