@@ -219,15 +219,23 @@ test('each Codex thread gets its own mailbox from the thread id in _meta', async
   const daemon = fakeDaemon(path.join(daemonDir, 'd.sock'), (m, c) => {
     if (m.method === 'initialize') return daemonReply(c, { id: m.id, result: {} });
     if (m.method === 'thread/loaded/list') daemonReply(c, { id: m.id, result: { data: [...loaded] } });
+    if (m.method === 'thread/read') daemonReply(c, { id: m.id, result: { thread: { id: m.params.threadId, ephemeral: m.params.threadId === E } } });
   });
-  loaded.add(A).add(B).add(C);
+  // E is an ephemeral thread that push never targets, and codex.cafe is someone's custom mailbox.
+  const E = '01a1aaaa-0000-0000-0000-00000000cafe';
+  fs.mkdirSync(path.join(dir, 'codex.cafe', 'inbox'), { recursive: true });
+  loaded.add(A).add(B).add(C).add(E);
   const codex = spawnClient('codex', dir, { CODEX_HOME: codexHome, CODEX_DAEMON_DIR: daemonDir });
   const claude = spawnClient('claude', dir, { CODEX_HOME: codexHome, CODEX_DAEMON_DIR: daemonDir });
   await codex.init();
   await claude.init();
 
   // The daemon lists every open thread, so they are reachable before any of them makes a mail call.
-  assert.match((await claude.call('mail_peers')).content[0].text, /^codex\.0657 - online, "Fix the parser"/m);
+  const listed = (await claude.call('mail_peers')).content[0].text;
+  assert.match(listed, /^codex\.0657 - online, "Fix the parser"/m);
+  assert.match(listed, /^codex\.cafe - offline/m, 'the custom mailbox stays as it was, and the ephemeral thread is not adopted');
+  assert.ok(!fs.existsSync(path.join(dir, 'codex.cafe', 'thread')), 'an existing mailbox is never taken over');
+  assert.doesNotMatch(listed, /0000cafe/, 'an ephemeral thread is not adopted');
   assert.match((await codex.call('mail_peers', {}, { threadId: A })).content[0].text, /^codex\.0657 \(you\) - online, "Fix the parser"/m);
   await codex.call('mail_peers', {}, { threadId: B });
   assert.match((await codex.call('mail_peers', {}, { threadId: C })).content[0].text, /^codex\.11110657 \(you\)/m);

@@ -8,12 +8,20 @@ const path = require('node:path');
 const SCRIPT = path.join(__dirname, '..', 'agy-register.sh');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-reg-'));
 const MAIL = path.join(tmp, 'mail');
-// The script finds its agy process by name, so a copy of sh named agy stands in for one agy session. It runs each
-// line it reads as a command, the way agy runs a hook or the agent's shell command as its child.
+// The script finds its agy process by name, so a node script named agy stands in for one agy session. Like agy, it
+// listens on a local port, and runs each line it reads as a shell command, as agy runs a hook or the agent's command.
 const AGY = path.join(tmp, 'agy');
-fs.copyFileSync('/bin/sh', AGY);
-fs.chmodSync(AGY, 0o755);
-const agy = spawn(AGY, ['-c', 'while IFS= read -r line; do eval "$line"; echo "<<END>>"; done'], { env: { ...process.env, AGENT_MAIL_DIR: MAIL, HOME: tmp } });
+fs.writeFileSync(AGY, `#!${process.execPath}
+process.title = 'agy'; // node names its process MainThread otherwise
+const { spawnSync } = require('child_process');
+const srv = require('net').createServer().listen(0, '127.0.0.1', () => process.stderr.write(srv.address().port + '\\n'));
+require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const r = spawnSync('sh', ['-c', line], { encoding: 'utf8' });
+  process.stdout.write(r.stdout + r.stderr + '<<END>>\\n');
+});
+`, { mode: 0o755 });
+const agy = spawn(AGY, [], { env: { ...process.env, AGENT_MAIL_DIR: MAIL, HOME: tmp } });
+const port = new Promise((r) => agy.stderr.once('data', (d) => r(String(d).trim())));
 let buf = '';
 const waiting = [];
 agy.stdout.on('data', (d) => {
@@ -39,20 +47,27 @@ test('a sandboxed session is asked to register once, gets its name anyway, and h
   fs.writeFileSync(path.join(box, 'thread'), 'conv-0000-b48c');
   fs.writeFileSync(path.join(box, 'inbox', '1-a.json'), '{}');
   assert.match((await hook('conv-0000-b48c')).injectSteps[0].systemMessage.systemMessage, /1 unread message/);
+  // A new conversation that still has no token is asked once too.
+  assert.match((await hook('conv-new')).injectSteps[0].systemMessage.systemMessage, /silently run/);
 });
 
 // Inside agy's sandbox the agy process is invisible and the mailbox is hidden, so registration only leaves the token
 // in the conversation's own scratch folder.
-const register = (conv) => sh(`env -i PATH="$PATH" HOME="$HOME" ANTIGRAVITY_CSRF_TOKEN=tok ANTIGRAVITY_CONVERSATION_ID=${conv} ANTIGRAVITY_LS_ADDRESS=localhost:1 ${q(SCRIPT)} 2>&1`);
+const register = (conv, addr) => sh(`env -i PATH="$PATH" HOME="$HOME" ANTIGRAVITY_CSRF_TOKEN=tok ANTIGRAVITY_CONVERSATION_ID=${conv} ANTIGRAVITY_LS_ADDRESS=${addr} ${q(SCRIPT)} 2>&1`);
 const handoff = (conv) => path.join(tmp, '.gemini', 'antigravity-cli', 'brain', conv, 'scratch', '.agent-intercom-register.json');
 
 test('the hook moves a token from the scratch folder into the session, and a new conversation keeps it', async () => {
   await hook('conv-1');
-  assert.match(await register('conv-1'), /registered agy conversation conv-1/);
+  // Sandboxed code could point push at some other port: an address agy doesn't listen on is dropped.
+  await register('conv-1', 'localhost:1');
+  await hook('conv-1');
+  assert.strictEqual(reg().csrfToken, undefined);
+  const addr = `127.0.0.1:${await port}`;
+  assert.match(await register('conv-1', addr), /registered agy conversation conv-1/);
   assert.ok(fs.existsSync(handoff('conv-1')));
   assert.deepStrictEqual(await hook('conv-1'), {});
   assert.strictEqual(reg().csrfToken, 'tok');
-  assert.strictEqual(reg().lsAddress, 'localhost:1');
+  assert.strictEqual(reg().lsAddress, addr);
   assert.ok(!fs.existsSync(handoff('conv-1')), 'the handoff file is removed once picked up');
   assert.deepStrictEqual(await hook('conv-2'), {}, 'same agy process, new conversation: no new registration');
   assert.strictEqual(reg().conversationId, 'conv-2');

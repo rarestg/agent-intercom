@@ -331,10 +331,13 @@ test('a Codex thread mailbox is deleted a day after the daemon unloads the threa
     };
     const open = box('codex.open', 'thr-open');
     const shut = box('codex.shut', 'thr-shut');
+    const adopted = box('codex.adopted', 'thr-open'); // listed by the daemon before it ever ran a server
+    fs.rmSync(path.join(adopted, 'pids', String(process.pid)));
     const now = Date.now();
     await prune(now);
     await prune(now + 25 * 3600 * 1000);
     assert.ok(fs.existsSync(open), 'loaded thread: kept');
+    assert.ok(fs.existsSync(adopted), 'loaded thread with no server yet: kept');
     assert.ok(!fs.existsSync(shut), 'unloaded for a day: deleted');
   });
 });

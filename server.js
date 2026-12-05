@@ -6,7 +6,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
-const { loadedThreads } = require('./codex-ws.js');
+const { loadedThreads, interactiveThreads } = require('./codex-ws.js');
 
 const ROOT = process.env.AGENT_MAIL_DIR || path.join(os.homedir(), '.agent-mail');
 // Names become directory names under ROOT: dot-separated segments of [A-Za-z0-9_-], so "." and ".." can't escape it.
@@ -43,10 +43,19 @@ function agentAncestors() {
 // agy runs one server per session, and agy-register.sh records the session's conversation id in
 // <base>/sessions/<agy pid>.json, so an agy mailbox is gemini.<last 4 of the conversation id> the same way.
 // A name this id already owns wins, so the id keeps its address when a shorter one frees up.
+// A new name is claimed by creating its folder, which only one process can do, so a mailbox that exists already,
+// such as a custom or bridged one, is never taken over.
 const shortName = (base, id) => {
   const names = [4, 8, id.length].map((n) => `${base}.${id.slice(-n)}`);
   const owner = (name) => { try { return fs.readFileSync(path.join(ROOT, name, 'thread'), 'utf8'); } catch { return null; } };
-  return names.find((name) => owner(name) === id) || names.find((name) => !owner(name)) || names[2];
+  const mine = names.find((name) => owner(name) === id);
+  if (mine) return mine;
+  for (const name of names) {
+    try { fs.mkdirSync(path.join(ROOT, name)); } catch { continue; }
+    publishThread(name, id);
+    return name;
+  }
+  return names[2];
 };
 
 const seen = new Set(); // mailboxes this server has registered its pid in
@@ -69,12 +78,13 @@ function publishThread(name, thread) {
 }
 
 // The Codex daemon knows every open thread, so give each one its mailbox before it makes a mail call of its own.
-function adoptCodexThreads(loaded) {
+async function adoptCodexThreads(loaded) {
   if (!loaded) return;
   const owned = new Set();
   for (const n of fs.readdirSync(ROOT)) if (n.startsWith('codex.')) try { owned.add(fs.readFileSync(path.join(ROOT, n, 'thread'), 'utf8')); } catch {}
-  for (const id of loaded) {
-    if (owned.has(id) || !/^[\w-]+$/.test(id)) continue;
+  const fresh = [...loaded].filter((id) => !owned.has(id) && /^[\w-]+$/.test(id));
+  if (!fresh.length) return;
+  for (const id of (await interactiveThreads(fresh)) || []) {
     const name = shortName('codex', id);
     for (const sub of ['inbox', 'read', 'pids']) ensure(dir(name, sub));
     fs.writeFileSync(path.join(ROOT, name, 'alive'), String(Date.now()));
@@ -251,7 +261,7 @@ async function send({ to, body, reply_to }, meta) {
   to = String(to || '');
   if (!to || !body) throw new Error('to and body are required');
   if (!NAME.test(to)) throw new Error(`invalid recipient "${to}": use letters, digits, _ and -, with optional .session suffixes`);
-  if (to.startsWith('codex.') && !fs.existsSync(path.join(ROOT, to))) adoptCodexThreads(await loadedThreads());
+  if (to.startsWith('codex.') && !fs.existsSync(path.join(ROOT, to))) await adoptCodexThreads(await loadedThreads());
   if (!(await online(to))) throw new Error(`"${to}" is not online, so the message was not sent. Call mail_peers to see who is.`);
   ensure(dir(to, 'inbox'));
   const id = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
@@ -312,7 +322,7 @@ async function peers(meta) {
   const self = me(meta); // first, so a just-renamed session's mailbox exists before the listing
   let titles = null;
   const loaded = await loadedThreads();
-  adoptCodexThreads(loaded);
+  await adoptCodexThreads(loaded);
   // Only agent folders (they have an inbox); skips helpers like bin/.
   const dirs = fs.readdirSync(ROOT, { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(path.join(ROOT, d.name, 'inbox')));
   const rows = [];

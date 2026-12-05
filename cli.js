@@ -26,6 +26,7 @@ const flag = (f) => rest.includes(f);
 // Takes `--f value` or `--f=value`. A flag given without a value is an error, not a silent default.
 function opt(f, d) {
   const eq = rest.find((a) => a.startsWith(`${f}=`));
+  if (eq === `${f}=`) { console.error(`${f} needs a value`); process.exit(1); }
   if (eq) return eq.slice(f.length + 1);
   const i = rest.indexOf(f);
   if (i < 0) return d;
@@ -43,12 +44,14 @@ function serverCommand() {
 }
 
 const has = (bin) => spawnSync('which', [bin]).status === 0;
+// A custom mailbox folder has to reach every server, or a CLI launched later uses ~/.agent-mail instead.
+const mailEnv = process.env.AGENT_MAIL_DIR ? [`AGENT_MAIL_DIR=${process.env.AGENT_MAIL_DIR}`] : [];
 
 function installClaude(name) {
   if (!has('claude')) return console.log('claude: CLI not found, skipped');
   const { command, args } = serverCommand();
   spawnSync('claude', ['mcp', 'remove', '-s', 'user', 'agent-intercom'], { stdio: 'ignore' });
-  const r = spawnSync('claude', ['mcp', 'add', '-s', 'user', 'agent-intercom', '-e', `AGENT_NAME=${name}`, '--', command, ...args], { encoding: 'utf8' });
+  const r = spawnSync('claude', ['mcp', 'add', '-s', 'user', 'agent-intercom', '-e', `AGENT_NAME=${name}`, ...mailEnv.flatMap((v) => ['-e', v]), '--', command, ...args], { encoding: 'utf8' });
   console.log(r.status === 0 ? `claude: registered as "${name}" (user scope). Restart Claude Code.` : `claude: failed\n${r.stderr}`);
 }
 
@@ -74,6 +77,7 @@ function installCodex(name) {
     '',
     '[mcp_servers.agent-intercom.env]',
     `AGENT_NAME = ${JSON.stringify(name)}`,
+    ...mailEnv.map((v) => `AGENT_MAIL_DIR = ${JSON.stringify(v.slice('AGENT_MAIL_DIR='.length))}`),
     END,
     '',
   ].join('\n');
@@ -85,7 +89,7 @@ function installGemini(name) {
   if (!has('agy')) return console.log('gemini: agy (Antigravity CLI) not found, skipped');
   const { command, args } = serverCommand();
   spawnSync('agy', ['mcp', 'remove', 'agent-intercom'], { stdio: 'ignore' });
-  const r = spawnSync('agy', ['mcp', 'add', '-e', `AGENT_NAME=${name}`, 'agent-intercom', '--', command, ...args], { encoding: 'utf8' });
+  const r = spawnSync('agy', ['mcp', 'add', '-e', `AGENT_NAME=${name}`, ...mailEnv.flatMap((v) => ['-e', v]), 'agent-intercom', '--', command, ...args], { encoding: 'utf8' });
   if (r.status !== 0) return console.log(`gemini: failed\n${r.stderr}`);
   // The hook lets each live agy session register itself so the push daemon can reach it. It is copied into the
   // mailbox because __dirname may be npx's cache, which npm can delete at any time.

@@ -15,7 +15,7 @@ const net = require('net');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
-const { loadedThreads } = require('./codex-ws.js');
+const { loadedThreads, interactive } = require('./codex-ws.js');
 
 const ROOT = process.env.AGENT_MAIL_DIR || path.join(os.homedir(), '.agent-mail');
 const CLAUDE_SESSIONS = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'sessions');
@@ -92,7 +92,7 @@ async function codexTarget(want) {
       const r = await s.call('thread/read', { threadId: id });
       if (r.error) { log(`codex thread/read ${id} failed: ${r.error.message}`); continue; }
       const t = r.result?.thread;
-      if (t && !t.ephemeral) threads.push({ ...t, t: t.updatedAt || 0 });
+      if (interactive(t)) threads.push({ ...t, t: t.updatedAt || 0 });
     }
     const th = pick(threads, want, (t, w) => t.id.startsWith(w) || t.id.endsWith(w)); // codex.<id start> or codex.<id end>
     if (!th) { s.close(); return null; }
@@ -243,10 +243,13 @@ async function prune(now = Date.now()) {
     let thread = null;
     try { thread = fs.readFileSync(path.join(d, 'thread'), 'utf8'); } catch {}
     const served = pids.some((p) => alive(Number(p)));
-    const live = n.startsWith('codex.') && thread && loaded ? served && loaded.has(thread) : served || claude.has(n);
+    // The same rule as mail_send: a Codex thread is live while the daemon has it loaded, server or not.
+    const live = n.startsWith('codex.') && thread && loaded ? loaded.has(thread) : served || claude.has(n);
     if (live) { offlineSince.delete(n); continue; }
     // A session that came and went between checks, or mail that arrived since, starts the day over.
-    const changed = Math.max(...['inbox', 'pids'].map((f) => { try { return fs.statSync(path.join(d, f)).mtimeMs; } catch { return 0; } }));
+    // A server touches its pid file on every call, so a session that came and went shows there.
+    const files = ['inbox', 'pids', ...pids.map((p) => path.join('pids', p))];
+    const changed = Math.max(...files.map((f) => { try { return fs.statSync(path.join(d, f)).mtimeMs; } catch { return 0; } }));
     if (!offlineSince.has(n) || changed > offlineSince.get(n)) offlineSince.set(n, Math.max(now, changed));
     if (now - offlineSince.get(n) < PRUNE_AFTER_MS) continue;
     fs.rmSync(d, { recursive: true, force: true });
@@ -268,7 +271,7 @@ function main() {
       if (parts[1] === 'inbox' && rel.endsWith('.json') && local(parts[0])) setTimeout(() => scan(parts[0]), 150);
       // An agy session just registered: flush gemini mail that was waiting for one.
       if (parts[0] === 'gemini' && parts[1] === 'sessions' && rel.endsWith('.json')) {
-        setTimeout(() => { for (const n of fs.readdirSync(ROOT)) if (/^gemini(\.|$)/.test(n)) scan(n); }, 150);
+        setTimeout(() => { for (const n of fs.readdirSync(ROOT)) if (/^gemini(\.|$)/.test(n) && local(n)) scan(n); }, 150);
       }
     });
   } catch (e) {

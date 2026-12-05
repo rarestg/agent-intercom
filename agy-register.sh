@@ -40,7 +40,7 @@ done
 # enough for the session's mailbox name, and asks the agent once per conversation to run this script for the token.
 # Without a token there is no push, so before each turn it tells the agent about unread mail instead.
 [ -n "$agy_pid" ] || { echo '{}'; exit 0; }
-REG="$d/$agy_pid.json" PID=$agy_pid SCRATCH=$(scratch @) SELF=$SELF ROOT=${AGENT_MAIL_DIR:-$HOME/.agent-mail} AGENT=$AGENT python3 -c 'import glob,json,os,sys,time
+REG="$d/$agy_pid.json" PID=$agy_pid SCRATCH=$(scratch @) SELF=$SELF ROOT=${AGENT_MAIL_DIR:-$HOME/.agent-mail} AGENT=$AGENT python3 -c 'import glob,json,os,re,subprocess,sys,time
 e=os.environ
 try: conv=json.load(sys.stdin).get("conversationId","")
 except Exception: conv=""
@@ -51,16 +51,27 @@ dirty=False
 if conv and reg.get("conversationId")!=conv:
     # A new conversation in the same agy process keeps the process token, so it needs no new registration.
     reg={**reg,"pid":int(e["PID"]),"conversationId":conv,"updatedAt":int(time.time()*1000)}
+    if not reg.get("csrfToken"): reg.pop("asked",None) # a new conversation without a token gets asked again
     dirty=True
 # Pick up a token the sandboxed registration left in the scratch folder of this conversation.
+# Sandboxed code can write that file, so only an address agy itself listens on is accepted: push sends message
+# text there.
+def agy_listens(addr):
+    m=re.fullmatch(r"(?:localhost|127\.0\.0\.1):(\d+)",addr or "")
+    if not m: return False
+    try: out=subprocess.run(["ss","-Hltnp","sport = :"+m.group(1)],capture_output=True,text=True,timeout=5).stdout
+    except Exception: return False
+    return "pid=%s," % e["PID"] in out
 handoff=e["SCRATCH"].replace("/@/","/%s/" % conv)
+picked=False
 try:
-    h=json.load(open(handoff))
-    if h.get("conversationId")==conv and h.get("csrfToken"):
-        reg.update(lsAddress=h.get("lsAddress",""),csrfToken=h["csrfToken"],updatedAt=int(time.time()*1000))
-        reg.pop("asked",None)
-        dirty=True
-    os.remove(handoff)
+    if not os.path.islink(handoff):
+        h=json.load(open(handoff))
+        picked=True
+        if h.get("conversationId")==conv and re.fullmatch(r"[\w-]+",h.get("csrfToken","")) and agy_listens(h.get("lsAddress")):
+            reg.update(lsAddress=h["lsAddress"],csrfToken=h["csrfToken"],updatedAt=int(time.time()*1000))
+            reg.pop("asked",None)
+            dirty=True
 except Exception: pass
 if conv and not reg.get("csrfToken"):
     if not reg.get("asked"):
@@ -78,5 +89,8 @@ if conv and not reg.get("csrfToken"):
 if dirty:
     try:
         open(e["REG"]+".tmp","w").write(json.dumps(reg)); os.replace(e["REG"]+".tmp",e["REG"])
+    except Exception: picked=False # keep the handoff for the next turn
+if picked:
+    try: os.remove(handoff)
     except Exception: pass
 print(json.dumps({"injectSteps":[{"systemMessage":{"systemMessage":m}} for m in steps]} if steps else {}))'

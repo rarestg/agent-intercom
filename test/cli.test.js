@@ -26,6 +26,7 @@ test('watch refuses a name that would leave the mailbox', () => {
 test('install rejects --only without a valid value instead of installing everything', () => {
   assert.match(run('install', '--only', '--push').stderr, /--only needs a value/);
   assert.match(run('install', '--only=claud').stderr, /--only takes claude, codex or gemini/);
+  assert.match(run('install', '--only=').stderr, /--only needs a value/);
 });
 
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
