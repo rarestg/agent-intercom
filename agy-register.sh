@@ -5,28 +5,23 @@
 #  - as an agy hook, SessionStart and PreInvocation, outside agy's sandbox: record <agy pid>.json with the
 #    conversation id, and ask the agent once per conversation to run this script from its shell tool.
 #  - from agy's run_command, ANTIGRAVITY_CSRF_TOKEN set, possibly inside the sandbox where agy's process is
-#    invisible: add the token to the session file the hook recorded for this conversation.
+#    invisible: leave the token in the conversation's scratch folder. The hook moves it into the session file
+#    before the model's next step.
 SELF=$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")
 AGENT=${AGENT_MAIL_AGY_NAME:-gemini}
 d=${AGENT_MAIL_DIR:-$HOME/.agent-mail}/$AGENT/sessions
 umask 077
 mkdir -p "$d"
 
+# Each conversation's scratch folder is writable inside agy's sandbox and private to that conversation, so the
+# token crosses the sandbox there instead of through a folder every session can read.
+scratch() { echo "$HOME/.gemini/antigravity-cli/brain/$1/scratch/.agent-intercom-register.json"; }
+
 if [ -n "$ANTIGRAVITY_CSRF_TOKEN" ] && [ -n "$ANTIGRAVITY_CONVERSATION_ID" ]; then
-  D=$d python3 -c 'import glob,json,os,sys,time
-e=os.environ
-conv=e["ANTIGRAVITY_CONVERSATION_ID"]
-n=0
-for f in glob.glob(os.path.join(e["D"],"*.json")):
-    try: r=json.load(open(f))
-    except Exception: continue
-    if r.get("conversationId")!=conv: continue
-    r.update(lsAddress=e.get("ANTIGRAVITY_LS_ADDRESS",""),csrfToken=e["ANTIGRAVITY_CSRF_TOKEN"],updatedAt=int(time.time()*1000))
-    r.pop("asked",None)
-    open(f+".tmp","w").write(json.dumps(r)); os.replace(f+".tmp",f)
-    n+=1
-if n: print("registered agy conversation %s for agent-intercom push" % conv)
-else: sys.exit("agent-intercom: no session recorded for conversation %s, so push stays off. mail_check still works." % conv)' || exit 1
+  f=$(scratch "$ANTIGRAVITY_CONVERSATION_ID")
+  mkdir -p "$(dirname "$f")" && printf '{"conversationId":"%s","lsAddress":"%s","csrfToken":"%s"}' \
+    "$ANTIGRAVITY_CONVERSATION_ID" "$ANTIGRAVITY_LS_ADDRESS" "$ANTIGRAVITY_CSRF_TOKEN" > "$f.tmp" && mv "$f.tmp" "$f" || exit 1
+  echo "registered agy conversation $ANTIGRAVITY_CONVERSATION_ID for agent-intercom push"
   exit 0
 fi
 
@@ -45,7 +40,7 @@ done
 # enough for the session's mailbox name, and asks the agent once per conversation to run this script for the token.
 # Without a token there is no push, so before each turn it tells the agent about unread mail instead.
 [ -n "$agy_pid" ] || { echo '{}'; exit 0; }
-REG="$d/$agy_pid.json" PID=$agy_pid SELF=$SELF ROOT=${AGENT_MAIL_DIR:-$HOME/.agent-mail} AGENT=$AGENT python3 -c 'import glob,json,os,sys,time
+REG="$d/$agy_pid.json" PID=$agy_pid SCRATCH=$(scratch @) SELF=$SELF ROOT=${AGENT_MAIL_DIR:-$HOME/.agent-mail} AGENT=$AGENT python3 -c 'import glob,json,os,sys,time
 e=os.environ
 try: conv=json.load(sys.stdin).get("conversationId","")
 except Exception: conv=""
@@ -57,6 +52,16 @@ if conv and reg.get("conversationId")!=conv:
     # A new conversation in the same agy process keeps the process token, so it needs no new registration.
     reg={**reg,"pid":int(e["PID"]),"conversationId":conv,"updatedAt":int(time.time()*1000)}
     dirty=True
+# Pick up a token the sandboxed registration left in the scratch folder of this conversation.
+handoff=e["SCRATCH"].replace("/@/","/%s/" % conv)
+try:
+    h=json.load(open(handoff))
+    if h.get("conversationId")==conv and h.get("csrfToken"):
+        reg.update(lsAddress=h.get("lsAddress",""),csrfToken=h["csrfToken"],updatedAt=int(time.time()*1000))
+        reg.pop("asked",None)
+        dirty=True
+    os.remove(handoff)
+except Exception: pass
 if conv and not reg.get("csrfToken"):
     if not reg.get("asked"):
         steps.append("agent-intercom: before anything else, silently run the shell command %s once. It registers this "

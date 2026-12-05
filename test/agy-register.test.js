@@ -13,7 +13,7 @@ const MAIL = path.join(tmp, 'mail');
 const AGY = path.join(tmp, 'agy');
 fs.copyFileSync('/bin/sh', AGY);
 fs.chmodSync(AGY, 0o755);
-const agy = spawn(AGY, ['-c', 'while IFS= read -r line; do eval "$line"; echo "<<END>>"; done'], { env: { ...process.env, AGENT_MAIL_DIR: MAIL } });
+const agy = spawn(AGY, ['-c', 'while IFS= read -r line; do eval "$line"; echo "<<END>>"; done'], { env: { ...process.env, AGENT_MAIL_DIR: MAIL, HOME: tmp } });
 let buf = '';
 const waiting = [];
 agy.stdout.on('data', (d) => {
@@ -41,15 +41,19 @@ test('a sandboxed session is asked to register once, gets its name anyway, and h
   assert.match((await hook('conv-0000-b48c')).injectSteps[0].systemMessage.systemMessage, /1 unread message/);
 });
 
-// Inside agy's sandbox the agy process is invisible, so registration finds the session by conversation id alone.
-const register = (conv) => sh(`env -i PATH="$PATH" HOME="$HOME" AGENT_MAIL_DIR=${q(MAIL)} ANTIGRAVITY_CSRF_TOKEN=tok ANTIGRAVITY_CONVERSATION_ID=${conv} ANTIGRAVITY_LS_ADDRESS=localhost:1 ${q(SCRIPT)} 2>&1`);
+// Inside agy's sandbox the agy process is invisible and the mailbox is hidden, so registration only leaves the token
+// in the conversation's own scratch folder.
+const register = (conv) => sh(`env -i PATH="$PATH" HOME="$HOME" ANTIGRAVITY_CSRF_TOKEN=tok ANTIGRAVITY_CONVERSATION_ID=${conv} ANTIGRAVITY_LS_ADDRESS=localhost:1 ${q(SCRIPT)} 2>&1`);
+const handoff = (conv) => path.join(tmp, '.gemini', 'antigravity-cli', 'brain', conv, 'scratch', '.agent-intercom-register.json');
 
-test('registration from the sandbox adds the token to the session the hook recorded, which a new conversation keeps', async () => {
-  assert.match(await register('conv-none'), /no session recorded for conversation conv-none/);
+test('the hook moves a token from the scratch folder into the session, and a new conversation keeps it', async () => {
   await hook('conv-1');
   assert.match(await register('conv-1'), /registered agy conversation conv-1/);
-  assert.strictEqual(reg().csrfToken, 'tok');
+  assert.ok(fs.existsSync(handoff('conv-1')));
   assert.deepStrictEqual(await hook('conv-1'), {});
+  assert.strictEqual(reg().csrfToken, 'tok');
+  assert.strictEqual(reg().lsAddress, 'localhost:1');
+  assert.ok(!fs.existsSync(handoff('conv-1')), 'the handoff file is removed once picked up');
   assert.deepStrictEqual(await hook('conv-2'), {}, 'same agy process, new conversation: no new registration');
   assert.strictEqual(reg().conversationId, 'conv-2');
   assert.strictEqual(reg().csrfToken, 'tok');

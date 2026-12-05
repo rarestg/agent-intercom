@@ -10,9 +10,11 @@ const ROOT = process.env.AGENT_MAIL_DIR || path.join(os.homedir(), '.agent-mail'
 const CODEX_CONFIG = path.join(os.homedir(), '.codex', 'config.toml');
 const AGY_HOOKS = path.join(os.homedir(), '.gemini', 'config', 'hooks.json');
 const AGY_SETTINGS = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'settings.json');
-// agy's terminal sandbox hides ~/.agent-mail. These rules let a sandboxed session run the registration script
-// and write its session file, and nothing else in the mailbox.
-const agyRules = (script) => [`read_file(${path.dirname(script)})`, `write_file(${path.join(ROOT, 'gemini', 'sessions')})`, `command(${script})`];
+// agy's terminal sandbox hides ~/.agent-mail. These rules let a sandboxed session read and run the registration
+// script and nothing else. Older installs also opened the sessions folder for writing, which let any sandboxed
+// command read every session's push token, so install and uninstall remove that rule.
+const agyRules = (script) => [`read_file(${path.dirname(script)})`, `command(${script})`];
+const AGY_OLD_RULE = `write_file(${path.join(ROOT, 'gemini', 'sessions')})`;
 const HOOK_NAME = 'agent-intercom-register';
 const PUSH_LABEL = 'dev.agent-intercom.pushd';
 const LAUNCHD_PLIST = path.join(os.homedir(), 'Library', 'LaunchAgents', `${PUSH_LABEL}.plist`);
@@ -97,9 +99,9 @@ function installGemini(name) {
   hooks[HOOK_NAME] = { SessionStart: hook, PreInvocation: hook };
   fs.mkdirSync(path.dirname(AGY_HOOKS), { recursive: true });
   fs.writeFileSync(AGY_HOOKS, JSON.stringify(hooks, null, 2) + '\n');
-  fs.mkdirSync(path.join(ROOT, 'gemini', 'sessions'), { recursive: true, mode: 0o700 }); // a sandbox mount needs it to exist
   const settings = readJsonFile(AGY_SETTINGS);
-  const allow = (settings.permissions ||= {}).allow ||= [];
+  settings.permissions ||= {};
+  const allow = settings.permissions.allow = (settings.permissions.allow || []).filter((r) => r !== AGY_OLD_RULE);
   for (const r of agyRules(script)) if (!allow.includes(r)) allow.push(r);
   if (fs.existsSync(AGY_SETTINGS)) fs.copyFileSync(AGY_SETTINGS, `${AGY_SETTINGS}.bak`);
   fs.mkdirSync(path.dirname(AGY_SETTINGS), { recursive: true });
@@ -122,7 +124,7 @@ const readHooks = () => readJsonFile(AGY_HOOKS);
 function uninstallGemini() {
   if (has('agy')) spawnSync('agy', ['mcp', 'remove', 'agent-intercom'], { stdio: 'inherit' });
   const settings = readJsonFile(AGY_SETTINGS);
-  const rules = agyRules(path.join(ROOT, 'bin', 'agy-register.sh'));
+  const rules = [...agyRules(path.join(ROOT, 'bin', 'agy-register.sh')), AGY_OLD_RULE];
   if (settings.permissions?.allow?.some((r) => rules.includes(r))) {
     settings.permissions.allow = settings.permissions.allow.filter((r) => !rules.includes(r));
     fs.writeFileSync(AGY_SETTINGS, JSON.stringify(settings, null, 2) + '\n');
