@@ -9,6 +9,10 @@ const { spawnSync } = require('child_process');
 const ROOT = process.env.AGENT_MAIL_DIR || path.join(os.homedir(), '.agent-mail');
 const CODEX_CONFIG = path.join(os.homedir(), '.codex', 'config.toml');
 const AGY_HOOKS = path.join(os.homedir(), '.gemini', 'config', 'hooks.json');
+const AGY_SETTINGS = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'settings.json');
+// agy's terminal sandbox hides ~/.agent-mail. These rules let a sandboxed session run the registration script
+// and write its session file, and nothing else in the mailbox.
+const agyRules = (script) => [`read_file(${path.dirname(script)})`, `write_file(${path.join(ROOT, 'gemini', 'sessions')})`, `command(${script})`];
 const HOOK_NAME = 'agent-intercom-register';
 const PUSH_LABEL = 'dev.agent-intercom.pushd';
 const LAUNCHD_PLIST = path.join(os.homedir(), 'Library', 'LaunchAgents', `${PUSH_LABEL}.plist`);
@@ -93,22 +97,37 @@ function installGemini(name) {
   hooks[HOOK_NAME] = { SessionStart: hook, PreInvocation: hook };
   fs.mkdirSync(path.dirname(AGY_HOOKS), { recursive: true });
   fs.writeFileSync(AGY_HOOKS, JSON.stringify(hooks, null, 2) + '\n');
+  fs.mkdirSync(path.join(ROOT, 'gemini', 'sessions'), { recursive: true, mode: 0o700 }); // a sandbox mount needs it to exist
+  const settings = readJsonFile(AGY_SETTINGS);
+  const allow = (settings.permissions ||= {}).allow ||= [];
+  for (const r of agyRules(script)) if (!allow.includes(r)) allow.push(r);
+  if (fs.existsSync(AGY_SETTINGS)) fs.copyFileSync(AGY_SETTINGS, `${AGY_SETTINGS}.bak`);
+  fs.mkdirSync(path.dirname(AGY_SETTINGS), { recursive: true });
+  fs.writeFileSync(AGY_SETTINGS, JSON.stringify(settings, null, 2) + '\n');
   console.log(`gemini: registered as "${name}" in agy, session hook in ${AGY_HOOKS}. Restart agy.`);
 }
 
-// agy's hooks file is the user's own: stop rather than overwrite one that doesn't parse.
-function readHooks() {
-  if (!fs.existsSync(AGY_HOOKS)) return {};
-  const text = fs.readFileSync(AGY_HOOKS, 'utf8');
+// agy's hooks and settings files are the user's own: stop rather than overwrite one that doesn't parse.
+function readJsonFile(file) {
+  if (!fs.existsSync(file)) return {};
+  const text = fs.readFileSync(file, 'utf8');
   if (!text.trim()) return {};
   try { return JSON.parse(text); } catch (e) {
-    console.error(`gemini: ${AGY_HOOKS} is not valid JSON (${e.message}); fix it and run this again`);
+    console.error(`gemini: ${file} is not valid JSON (${e.message}); fix it and run this again`);
     process.exit(1);
   }
 }
+const readHooks = () => readJsonFile(AGY_HOOKS);
 
 function uninstallGemini() {
   if (has('agy')) spawnSync('agy', ['mcp', 'remove', 'agent-intercom'], { stdio: 'inherit' });
+  const settings = readJsonFile(AGY_SETTINGS);
+  const rules = agyRules(path.join(ROOT, 'bin', 'agy-register.sh'));
+  if (settings.permissions?.allow?.some((r) => rules.includes(r))) {
+    settings.permissions.allow = settings.permissions.allow.filter((r) => !rules.includes(r));
+    fs.writeFileSync(AGY_SETTINGS, JSON.stringify(settings, null, 2) + '\n');
+    console.log('gemini: removed sandbox rules');
+  }
   if (!fs.existsSync(AGY_HOOKS)) return;
   const hooks = readHooks();
   if (!(HOOK_NAME in hooks)) return;
@@ -233,7 +252,6 @@ switch (cmd) {
     if (!only || only === 'codex') installCodex(opt('--codex-name', 'codex'));
     if (!only || only === 'gemini') installGemini(opt('--gemini-name', 'gemini'));
     if (flag('--push')) pushInstall();
-    console.log('\nWorks for you? A star helps others find it: https://github.com/iambashar/agent-intercom');
     break;
   }
   case 'push':

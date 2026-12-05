@@ -125,7 +125,8 @@ function agySessions() {
   return files.filter((f) => f.endsWith('.json')).map((f) => {
     const r = readJson(path.join(d, f));
     if (r && !alive(r.pid)) { try { fs.unlinkSync(path.join(d, f)); } catch {} return null; }
-    return r && { ...r, t: r.updatedAt || 0 };
+    // A session the hook recorded but that never ran the registration has no token, so it can't take a push yet.
+    return r?.csrfToken && { ...r, t: r.updatedAt || 0 };
   }).filter(Boolean);
 }
 

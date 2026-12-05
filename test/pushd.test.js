@@ -118,6 +118,16 @@ test('pushes mail into a registered agy session with agentapi', async () => {
   fs.rmSync(sessions, { recursive: true });
 });
 
+test('an agy session the hook recorded but that never registered its token waits for mail_check', async () => {
+  const sessions = path.join(MAIL, 'gemini', 'sessions');
+  fs.mkdirSync(sessions, { recursive: true });
+  fs.writeFileSync(path.join(sessions, `${process.pid}.json`), JSON.stringify({ pid: process.pid, conversationId: 'conv-9', asked: true }));
+  const m = drop('gemini', 'no token yet');
+  assert.strictEqual(await deliver('gemini', m.file), false);
+  assert.ok(fs.existsSync(m.file), 'left in the inbox');
+  fs.rmSync(sessions, { recursive: true });
+});
+
 test('a session that drops the connection is a failed push and the mail stays queued', async () => {
   const g = fakeClaude('gamma', 0, { hangUp: true });
   const m = drop('claude.gamma', 'will bounce');

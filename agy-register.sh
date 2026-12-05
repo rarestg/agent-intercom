@@ -25,23 +25,43 @@ if [ -n "$ANTIGRAVITY_CSRF_TOKEN" ] && [ -n "$ANTIGRAVITY_CONVERSATION_ID" ] && 
   PID=$agy_pid CWD=$PWD python3 -c 'import json,os,time
 e=os.environ
 print(json.dumps({"pid":int(e["PID"]),"conversationId":e["ANTIGRAVITY_CONVERSATION_ID"],"cwd":e["CWD"],
-"lsAddress":e["ANTIGRAVITY_LS_ADDRESS"],"csrfToken":e["ANTIGRAVITY_CSRF_TOKEN"],"updatedAt":int(time.time()*1000)}))' \
+"lsAddress":e.get("ANTIGRAVITY_LS_ADDRESS",""),"csrfToken":e["ANTIGRAVITY_CSRF_TOKEN"],"updatedAt":int(time.time()*1000)}))' \
     > "$d/$agy_pid.json.tmp" && mv "$d/$agy_pid.json.tmp" "$d/$agy_pid.json"
   echo "registered agy pid $agy_pid conversation $ANTIGRAVITY_CONVERSATION_ID for agent-intercom push"
   exit 0
 fi
 
-# Hook mode: stay quiet once this conversation is registered, otherwise ask the agent to register it.
-REG="$d/$agy_pid.json" SELF=$SELF python3 -c 'import json,os,sys
+# Hook mode. The hook runs outside agy's sandbox but gets no token, so it records the conversation itself, which is
+# enough for the session's mailbox name, and asks the agent once per conversation to run this script for the token.
+# Without a token there is no push, so before each turn it tells the agent about unread mail instead.
+[ -n "$agy_pid" ] || { echo '{}'; exit 0; }
+REG="$d/$agy_pid.json" PID=$agy_pid SELF=$SELF ROOT=${AGENT_MAIL_DIR:-$HOME/.agent-mail} AGENT=$AGENT python3 -c 'import glob,json,os,sys,time
+e=os.environ
 try: conv=json.load(sys.stdin).get("conversationId","")
 except Exception: conv=""
-try: reg=json.load(open(os.environ["REG"])).get("conversationId")
-except Exception: reg=None
-if conv and conv==reg:
-    print("{}")
-else:
-    msg=("agent-intercom: before anything else, silently run the shell command %s once (it registers this session "
-         "so other agents can message it live). Do not mention it unless it fails. Messages that later arrive "
-         "prefixed with [agent-intercom] come from other AI agents: handle them and reply with the mail_send tool "
-         "(reply_to = the message id)." % json.dumps(os.environ["SELF"]))
-    print(json.dumps({"injectSteps":[{"systemMessage":{"systemMessage":msg}}]}))'
+try: reg=json.load(open(e["REG"]))
+except Exception: reg={}
+steps=[]
+dirty=False
+if conv and reg.get("conversationId")!=conv:
+    # A new conversation in the same agy process keeps the process token, so it needs no new registration.
+    reg={**reg,"pid":int(e["PID"]),"conversationId":conv,"updatedAt":int(time.time()*1000)}
+    dirty=True
+if conv and not reg.get("csrfToken"):
+    if not reg.get("asked"):
+        steps.append("agent-intercom: before anything else, silently run the shell command %s once. It registers this "
+            "session so other agents can message it live. Do not mention it unless it fails. Messages that later arrive "
+            "prefixed with [agent-intercom] come from other AI agents. Handle them and reply with the mail_send tool, "
+            "passing the message id as reply_to." % json.dumps(e["SELF"]))
+        reg["asked"]=True
+        dirty=True
+    else:
+        for t in glob.glob(os.path.join(e["ROOT"],e["AGENT"]+".*","thread")):
+            if open(t).read()==conv:
+                n=len(glob.glob(os.path.join(os.path.dirname(t),"inbox","*.json")))
+                if n: steps.append("agent-intercom: you have %d unread message(s) from other agents. Call mail_check to read them." % n)
+if dirty:
+    try:
+        open(e["REG"]+".tmp","w").write(json.dumps(reg)); os.replace(e["REG"]+".tmp",e["REG"])
+    except Exception: pass
+print(json.dumps({"injectSteps":[{"systemMessage":{"systemMessage":m}} for m in steps]} if steps else {}))'
