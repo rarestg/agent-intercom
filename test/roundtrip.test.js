@@ -222,11 +222,12 @@ test('each Codex thread gets its own mailbox from the thread id in _meta', async
   });
   loaded.add(A).add(B).add(C);
   const codex = spawnClient('codex', dir, { CODEX_HOME: codexHome, CODEX_DAEMON_DIR: daemonDir });
-  const claude = spawnClient('claude', dir, { CODEX_DAEMON_DIR: daemonDir });
+  const claude = spawnClient('claude', dir, { CODEX_HOME: codexHome, CODEX_DAEMON_DIR: daemonDir });
   await codex.init();
   await claude.init();
 
-  assert.doesNotMatch((await claude.call('mail_peers')).content[0].text, /codex/, 'no thread has called yet');
+  // The daemon lists every open thread, so they are reachable before any of them makes a mail call.
+  assert.match((await claude.call('mail_peers')).content[0].text, /^codex\.0657 - online, "Fix the parser"/m);
   assert.match((await codex.call('mail_peers', {}, { threadId: A })).content[0].text, /^codex\.0657 \(you\) - online, "Fix the parser"/m);
   await codex.call('mail_peers', {}, { threadId: B });
   assert.match((await codex.call('mail_peers', {}, { threadId: C })).content[0].text, /^codex\.11110657 \(you\)/m);
@@ -274,6 +275,9 @@ test('each agy conversation gets its own mailbox from its registered conversatio
   await gemini.init();
   await claude.init();
   reg('cf0da753-36214f5ab48c');
+  // The server notices the registration on its own within a few seconds, before any mail call.
+  await new Promise((r) => setTimeout(r, 3500));
+  assert.match((await claude.call('mail_peers')).content[0].text, /^gemini\.b48c - online/m);
   let peers = (await gemini.call('mail_peers')).content[0].text;
   assert.match(peers, sqlite ? /^gemini\.b48c \(you\) - online, "List Your Peers"/m : /^gemini\.b48c \(you\) - online/m);
   assert.match(peers, /^gemini - offline/m, 'the server left the shared mailbox once its conversation was known');

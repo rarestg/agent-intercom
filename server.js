@@ -57,12 +57,29 @@ function register(name, thread) {
   ensure(dir(name, 'pids'));
   if (!seen.has(name)) fs.writeFileSync(path.join(ROOT, name, 'alive'), String(Date.now()));
   fs.writeFileSync(path.join(ROOT, name, 'pids', String(process.pid)), '');
-  // The push daemon reads this to find the session, so it is only ever replaced whole, never seen half-written.
+  publishThread(name, thread);
+  seen.add(name);
+}
+// The push daemon reads this to find the session, so it is only ever replaced whole, never seen half-written.
+function publishThread(name, thread) {
   const owner = path.join(ROOT, name, 'thread');
   let cur = null;
   try { cur = fs.readFileSync(owner, 'utf8'); } catch {}
   if (thread && cur !== thread) { fs.writeFileSync(`${owner}.${process.pid}.tmp`, thread); fs.renameSync(`${owner}.${process.pid}.tmp`, owner); }
-  seen.add(name);
+}
+
+// The Codex daemon knows every open thread, so give each one its mailbox before it makes a mail call of its own.
+function adoptCodexThreads(loaded) {
+  if (!loaded) return;
+  const owned = new Set();
+  for (const n of fs.readdirSync(ROOT)) if (n.startsWith('codex.')) try { owned.add(fs.readFileSync(path.join(ROOT, n, 'thread'), 'utf8')); } catch {}
+  for (const id of loaded) {
+    if (owned.has(id) || !/^[\w-]+$/.test(id)) continue;
+    const name = shortName('codex', id);
+    for (const sub of ['inbox', 'read', 'pids']) ensure(dir(name, sub));
+    fs.writeFileSync(path.join(ROOT, name, 'alive'), String(Date.now()));
+    publishThread(name, id);
+  }
 }
 
 const agyFile = (pid) => path.join(ROOT, BASE, 'sessions', `${pid}.json`);
@@ -165,10 +182,10 @@ async function online(name, loaded) {
   let thread = null;
   try { thread = fs.readFileSync(path.join(ROOT, name, 'thread'), 'utf8'); } catch {}
   if (thread) {
-    if (!running(name)) return false;
-    if (!name.startsWith('codex.')) return agyLive(name.split('.')[0], thread);
+    if (!name.startsWith('codex.')) return running(name) && agyLive(name.split('.')[0], thread);
+    // Push goes through the daemon, which starts the thread's server when the thread needs it.
     const threads = loaded === undefined ? await loadedThreads() : loaded;
-    return !threads || threads.has(thread);
+    return threads ? threads.has(thread) : running(name);
   }
   if (fs.existsSync(path.join(ROOT, name, 'remote'))) return true; // bridge.sh forwards it to another machine
   return running(name) || (name.startsWith('claude.') && claudeSessionLive(name));
@@ -176,6 +193,8 @@ async function online(name, loaded) {
 // A Codex server learns its thread from the first tool call. An agy server starts before its session registers, so
 // it holds the plain gemini mailbox until a tool call finds the conversation and moves it to gemini.<id>.
 if (BASE !== 'codex') me();
+// An agy session records its conversation at its first prompt. Pick that up without waiting for a mail call.
+if (BASE !== 'claude' && BASE !== 'codex') setInterval(() => { try { me(); } catch {} }, 3000).unref();
 
 const TOOLS = [
   {
@@ -232,6 +251,7 @@ async function send({ to, body, reply_to }, meta) {
   to = String(to || '');
   if (!to || !body) throw new Error('to and body are required');
   if (!NAME.test(to)) throw new Error(`invalid recipient "${to}": use letters, digits, _ and -, with optional .session suffixes`);
+  if (to.startsWith('codex.') && !fs.existsSync(path.join(ROOT, to))) adoptCodexThreads(await loadedThreads());
   if (!(await online(to))) throw new Error(`"${to}" is not online, so the message was not sent. Call mail_peers to see who is.`);
   ensure(dir(to, 'inbox'));
   const id = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
@@ -292,6 +312,7 @@ async function peers(meta) {
   const self = me(meta); // first, so a just-renamed session's mailbox exists before the listing
   let titles = null;
   const loaded = await loadedThreads();
+  adoptCodexThreads(loaded);
   // Only agent folders (they have an inbox); skips helpers like bin/.
   const dirs = fs.readdirSync(ROOT, { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(path.join(ROOT, d.name, 'inbox')));
   const rows = [];
