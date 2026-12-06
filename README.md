@@ -19,7 +19,7 @@ cd ~/src/github.com/rarestg/agent-intercom
 node cli.js install
 ```
 
-This adds the server to every CLI it finds and prints which ones. It also starts the push daemon as a login service and adds the `agent-intercom` command. Then restart each CLI. For Codex, also run `codex app-server daemon restart`. For Antigravity, install also adds a session hook, and two permission rules that let a session in agy's terminal sandbox run the registration script.
+This adds the server to every CLI it finds and prints which ones. It also starts the push daemon as a login service, adds the `team` skill and adds the `agent-intercom` command. Then restart each CLI. For Codex, also run `codex app-server daemon restart`. For Antigravity, install also adds a session hook, and two permission rules that let a session in agy's terminal sandbox run the registration script.
 
 > [!NOTE]
 > The `agent-intercom` package on npm is the original project this repo was forked from. It doesn't have per-session names, so install from this checkout.
@@ -47,6 +47,12 @@ The agents use three tools:
 | `mail_check(wait_seconds?)` | Reads your new messages. With `wait_seconds`, up to 300, it waits for one. |
 
 Sessions get their names on their own. A Codex session has one as soon as another agent lists peers, and an Antigravity session gets one at its first prompt.
+
+## Run a team
+
+Open a few sessions in one repo, for example one Gemini to build plus a Claude and a Codex to plan and review, and one more Claude to steer. In the steering session, run `/team` and name the members. It gives each member its role, its limits and how the team works, and waits for each to confirm. See [skills/team/SKILL.md](skills/team/SKILL.md).
+
+An Antigravity session needs one prompt of any kind before others can reach it. Codex and Claude sessions are reachable as soon as they open.
 
 ## How push works
 

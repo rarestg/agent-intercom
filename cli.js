@@ -53,6 +53,30 @@ const npmFailed = (what, r) => {
   const sudo = /EACCES|EPERM/.test(r.stderr || '') ? `Run \`sudo ${what}\` in ${path.dirname(CLI)}, or use node ${CLI}` : `Use node ${CLI} instead`;
   console.log(`command: ${what} failed with ${err.trim()}\n  ${sudo}.`);
 };
+// The skills in skills/, such as team, copied where Claude Code and Codex look for user skills. A marker file says the
+// folder is ours, so a skill of the same name the user wrote is never replaced or removed.
+const SKILL_HOMES = [path.join(os.homedir(), '.claude', 'skills'), path.join(os.homedir(), '.agents', 'skills')];
+const SKILL_MARK = '.agent-intercom';
+const ourSkills = () => fs.readdirSync(path.join(__dirname, 'skills'));
+function installSkills() {
+  for (const home of SKILL_HOMES) {
+    if (!fs.existsSync(path.dirname(home))) continue;
+    for (const name of ourSkills()) {
+      const dest = path.join(home, name);
+      if (fs.existsSync(dest) && !fs.existsSync(path.join(dest, SKILL_MARK))) { console.log(`skills: ${dest} is someone else's, left alone`); continue; }
+      fs.cpSync(path.join(__dirname, 'skills', name), dest, { recursive: true });
+      fs.writeFileSync(path.join(dest, SKILL_MARK), '');
+      console.log(`skills: ${name} in ${home}`);
+    }
+  }
+}
+function uninstallSkills() {
+  for (const home of SKILL_HOMES) for (const name of ourSkills()) {
+    const dest = path.join(home, name);
+    if (fs.existsSync(path.join(dest, SKILL_MARK))) { fs.rmSync(dest, { recursive: true, force: true }); console.log(`skills: removed ${dest}`); }
+  }
+}
+
 function linkCommand() {
   if (onPath() === CLI) return console.log('command: agent-intercom is ready');
   if (!has('npm')) return console.log(`command: npm not found, so use node ${CLI}`);
@@ -236,6 +260,7 @@ function uninstall() {
   }
   uninstallGemini();
   pushUninstall();
+  uninstallSkills();
   unlinkCommand();
 }
 
@@ -304,6 +329,7 @@ switch (cmd) {
     if (!only || only === 'codex') installCodex(opt('--codex-name', 'codex'));
     if (!only || only === 'gemini') installGemini(opt('--gemini-name', 'gemini'));
     if (!flag('--no-push')) pushInstall();
+    installSkills();
     linkCommand();
     break;
   }
@@ -331,7 +357,7 @@ switch (cmd) {
     console.log(`agent-intercom <command>
 
   install [--only claude|codex|gemini] [--claude-name N] [--codex-name N] [--gemini-name N] [--no-push]
-                   add the server to each CLI, start the push daemon and add this command
+                   add the server to each CLI, start the push daemon, add the skills and this command
   uninstall        remove all of that
   push install     run the push daemon as a login service (launchd / systemd --user)
   push uninstall

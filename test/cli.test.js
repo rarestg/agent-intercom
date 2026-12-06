@@ -42,3 +42,18 @@ test('install rejects --only without a valid value instead of installing everyth
 });
 
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+test('install adds the skills for Claude Code and Codex, and uninstall removes only its own', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-home-'));
+  fs.mkdirSync(path.join(home, '.claude'));
+  fs.mkdirSync(path.join(home, '.agents', 'skills', 'team'), { recursive: true }); // the user's own skill of the same name
+  fs.writeFileSync(path.join(home, '.agents', 'skills', 'team', 'SKILL.md'), 'mine');
+  // No CLIs on PATH, so only the skill step does anything.
+  const sh = (...args) => spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', env: { HOME: home, PATH: '/usr/bin:/bin', AGENT_MAIL_DIR: dir }, timeout: 5000 });
+  sh('install', '--no-push');
+  assert.match(fs.readFileSync(path.join(home, '.claude', 'skills', 'team', 'SKILL.md'), 'utf8'), /^name: team$/m);
+  assert.strictEqual(fs.readFileSync(path.join(home, '.agents', 'skills', 'team', 'SKILL.md'), 'utf8'), 'mine');
+  sh('uninstall');
+  assert.ok(!fs.existsSync(path.join(home, '.claude', 'skills', 'team')));
+  assert.strictEqual(fs.readFileSync(path.join(home, '.agents', 'skills', 'team', 'SKILL.md'), 'utf8'), 'mine');
+});
