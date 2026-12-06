@@ -149,6 +149,9 @@ function me(meta) {
     if (old) {
       fs.rmSync(path.join(old, 'pids', String(process.pid)), { force: true });
       seen.delete(claudeName);
+    }
+    // Another live session still answering to the old name keeps its mailbox and mail.
+    if (old && !running(claudeName) && !claudeSessionLive(claudeName)) {
       for (const sub of ['inbox', 'read']) {
         let files = [];
         try { files = fs.readdirSync(path.join(old, sub)).filter((f) => f.endsWith('.json')); } catch {}
@@ -195,7 +198,7 @@ function liveClaude() {
   }
   return out;
 }
-const claudeSessionLive = (name) => liveClaude().has(name);
+function claudeSessionLive(name) { return liveClaude().has(name); }
 // The Codex daemon keeps a thread loaded until about a minute after its last TUI closes, so a Codex thread mailbox
 // is online while its server runs and the daemon has the thread loaded (loadedThreads, null when unknown).
 // An agy conversation mailbox is online while its server runs and a live agy process is registered with that

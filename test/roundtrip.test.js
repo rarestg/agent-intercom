@@ -157,6 +157,28 @@ test('a claude server takes its session name from the Claude Code registry', asy
   codex.close();
 });
 
+test('a rename leaves the old mailbox to another live session that still has the name', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
+  const cfg = path.join(dir, 'cfg');
+  const reg = path.join(cfg, 'sessions', `${process.pid}.json`);
+  fs.mkdirSync(path.dirname(reg), { recursive: true });
+  fs.writeFileSync(reg, JSON.stringify({ pid: process.pid, name: 'twin' }));
+  const sock = path.join(dir, 'twin.sock');
+  fs.writeFileSync(sock, '');
+  fs.writeFileSync(path.join(cfg, 'sessions', '2.json'), JSON.stringify({ pid: process.pid, name: 'twin', messagingSocketPath: sock }));
+  const claude = client('claude', dir, cfg);
+  const codex = client('codex', dir, cfg);
+  await claude.init();
+  await codex.init();
+  await claude.call('mail_peers');
+  await codex.call('mail_send', { to: 'claude.twin', body: 'for the twin' });
+  fs.writeFileSync(reg, JSON.stringify({ pid: process.pid, name: 'solo' }));
+  assert.match((await claude.call('mail_peers')).content[0].text, /^claude\.solo \(you\)/m);
+  assert.strictEqual(fs.readdirSync(path.join(dir, 'claude.twin', 'inbox')).length, 1, 'the other session keeps its mailbox and mail');
+  claude.close();
+  codex.close();
+});
+
 test('mail to an agent without an open session fails and says it is offline', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
   fs.chmodSync(dir, 0o755); // mkdtemp makes it private already; the server has to do that itself
