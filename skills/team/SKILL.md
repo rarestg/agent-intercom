@@ -28,8 +28,8 @@ The PM's attention goes to steering. It hands reading and searching to fast suba
    - The repo's tiers decide how much of the team a change gets, or the PM's judgment of how far it can reach where there are none. A small change gets the builder and the line reader and nobody else.
    - A third round with must-fixes of the same kind means stop and re-plan.
    - Clean up as you go. A change that makes a doc line, test or file stale removes it in the same change.
-5. **Stalls.** A member that hits a usage limit goes silent with its session still open. One limit can stop every session of one make at once, the PM and its upstream included. Some limits reset within the hour, but a failed turn isn't retried, and the member can't see its own stop.
-   - When a member has work in hand and shows no sign of work for 20 minutes, the PM nudges it, and again every 20 minutes while that holds. Any message starts a new turn, so a nudge resumes a member whose limit has reset.
+5. **Stalls.** A member that hits a usage limit goes silent with its session still open. One limit can stop every session of one make at once, the PM and its upstream included. Limits reset in minutes or hours, but a failed turn isn't retried, and the member can't see its own stop.
+   - When a member has work in hand and shows no sign of work for 20 minutes, the PM nudges it, and again every 20 minutes while that holds. Any message starts a new turn, so a nudge resumes a member whose limit has reset. A nudge before the reset fails the same silent way, so the hour below still applies.
    - A member is stalled when it is past its deadline, hasn't answered one direct ping, and for an hour shows no sign of work, such as a working status in `agent-intercom list`, a process of its own running, or a commit.
    - The PM gives the task to another member, or to a fork when there is none. The taker works on its own branch from the stalled tip, in another checkout, and brings over any uncommitted work. Nobody writes to the stalled branch again, so a late push from its owner harms nothing.
    - A member back from a stall reads its mail and the handoff before anything else.
