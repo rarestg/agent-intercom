@@ -22,13 +22,14 @@ The PM's attention goes to steering. It hands reading and searching to fast suba
    - the loop below
    - the ask. Reply with your seat and your limits in your own words, and anything that stops you.
 4. **The loop.**
-   - The PM sends one task at a time, with its goal, scope, the check that says it's done and a deadline. The member may move the deadline when it takes the task, by saying what it will run and how long that takes. The PM sets a wake for each deadline, since a silent team wakes nobody. No status pings before a deadline or on a schedule.
+   - The PM sends one task at a time, with its goal, scope, the check that says it's done and a deadline. The member may move the deadline when it takes the task, by saying what it will run and how long that takes. The PM sets a wake for each deadline, since a silent team wakes nobody. No status pings before a deadline or on a schedule, except the nudge in Stalls.
    - Questions go numbered in one message. A reply leads with its verdict, and no change needed is a valid one.
    - The builder hands over only after running the existing tests of the code it touched and checking the rules its brief names. Every reader starts on that first head, and the PM sends their findings as one round, so the builder answers in one push. A verdict is final for its head.
    - The repo's tiers decide how much of the team a change gets, or the PM's judgment of how far it can reach where there are none. A small change gets the builder and the line reader and nobody else.
    - A third round with must-fixes of the same kind means stop and re-plan.
    - Clean up as you go. A change that makes a doc line, test or file stale removes it in the same change.
-5. **Stalls.** A member that hits a usage limit goes silent with its session still open. One limit can stop every session of one make at once, the PM and its upstream included.
+5. **Stalls.** A member that hits a usage limit goes silent with its session still open. One limit can stop every session of one make at once, the PM and its upstream included. Some limits reset within the hour, but a failed turn isn't retried, and the member can't see its own stop.
+   - When a member has work in hand and shows no sign of work for 20 minutes, the PM nudges it, and again every 20 minutes while that holds. Any message starts a new turn, so a nudge resumes a member whose limit has reset.
    - A member is stalled when it is past its deadline, hasn't answered one direct ping, and for an hour shows no sign of work, such as a working status in `agent-intercom list`, a process of its own running, or a commit.
    - The PM gives the task to another member, or to a fork when there is none. The taker works on its own branch from the stalled tip, in another checkout, and brings over any uncommitted work. Nobody writes to the stalled branch again, so a late push from its owner harms nothing.
    - A member back from a stall reads its mail and the handoff before anything else.
