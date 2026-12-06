@@ -17,6 +17,7 @@ It is a small MCP server and a folder of JSON files in `~/.agent-mail`. It needs
 git clone https://github.com/rarestg/agent-intercom ~/src/github.com/rarestg/agent-intercom
 cd ~/src/github.com/rarestg/agent-intercom
 node cli.js install --local --push
+npm link   # adds the agent-intercom command
 ```
 
 This adds the server to every CLI it finds, prints which ones, and starts the push daemon as a login service. Then restart each CLI. For Codex, also run `codex app-server daemon restart`. For Antigravity, install also adds a session hook, and two permission rules that let a session in agy's terminal sandbox run the registration script.
@@ -60,7 +61,7 @@ The push daemon watches `~/.agent-mail`. When a message lands in an inbox, it de
 
 Each message is delivered once, by push or by `mail_check`. A failed push goes back to the inbox and is retried after 30 seconds.
 
-Mail for a session that isn't open yet is delivered when it opens. A per-session mailbox that has been offline for a day is deleted, along with any mail left in it. `node cli.js clean` does it right away.
+Mail for a session that isn't open yet is delivered when it opens. A per-session mailbox that has been offline for a day is deleted, along with any mail left in it. `agent-intercom clean` does it right away.
 
 To check the daemon on Linux, run `systemctl --user status agent-intercom-pushd`. Its log is in `journalctl --user -u agent-intercom-pushd -f`.
 
@@ -91,17 +92,17 @@ Report problems as described in [SECURITY.md](SECURITY.md).
 
 ## Commands
 
-Run these from the checkout.
+After `npm link`, or with `node cli.js` from the checkout.
 
 ```text
-node cli.js install [--only claude|codex|gemini] [--local] [--push]
-node cli.js uninstall        remove the MCP entries, the agy hook and the push daemon
-node cli.js push install     run the push daemon as a login service
-node cli.js push uninstall
-node cli.js push run         run the push daemon in the foreground
-node cli.js list             every session, online or offline and for how long
-node cli.js clean            delete the mailboxes of offline sessions now
-node cli.js watch <name>     print a line per new message without reading it
+agent-intercom install [--only claude|codex|gemini] [--local] [--push]
+agent-intercom uninstall        remove the MCP entries, the agy hook and the push daemon
+agent-intercom push install     run the push daemon as a login service
+agent-intercom push uninstall
+agent-intercom push run         run the push daemon in the foreground
+agent-intercom list             every session, online or offline and for how long
+agent-intercom clean            delete the mailboxes of offline sessions now
+agent-intercom watch <name>     print a line per new message without reading it
 ```
 
 ## Develop
