@@ -55,12 +55,13 @@ const npmFailed = (what, r) => {
 };
 // The skills in skills/, such as team, copied where Claude Code and Codex look for user skills. A marker file says the
 // folder is ours, so a skill of the same name the user wrote is never replaced or removed.
-const SKILL_HOMES = [path.join(os.homedir(), '.claude', 'skills'), path.join(os.homedir(), '.agents', 'skills')];
+// Codex reads ~/.agents/skills, which may not exist yet on a fresh Codex install.
+const SKILL_HOMES = [[path.join(os.homedir(), '.claude'), path.join(os.homedir(), '.claude', 'skills')], [path.join(os.homedir(), '.codex'), path.join(os.homedir(), '.agents', 'skills')]];
 const SKILL_MARK = '.agent-intercom';
 const ourSkills = () => fs.readdirSync(path.join(__dirname, 'skills'));
 function installSkills() {
-  for (const home of SKILL_HOMES) {
-    if (!fs.existsSync(path.dirname(home))) continue;
+  for (const [cli, home] of SKILL_HOMES) {
+    if (!fs.existsSync(cli)) continue;
     for (const name of ourSkills()) {
       const dest = path.join(home, name);
       if (fs.existsSync(dest) && !fs.existsSync(path.join(dest, SKILL_MARK))) { console.log(`skills: ${dest} is someone else's, left alone`); continue; }
@@ -71,7 +72,7 @@ function installSkills() {
   }
 }
 function uninstallSkills() {
-  for (const home of SKILL_HOMES) for (const name of ourSkills()) {
+  for (const [, home] of SKILL_HOMES) for (const name of ourSkills()) {
     const dest = path.join(home, name);
     if (fs.existsSync(path.join(dest, SKILL_MARK))) { fs.rmSync(dest, { recursive: true, force: true }); console.log(`skills: removed ${dest}`); }
   }
@@ -80,6 +81,9 @@ function uninstallSkills() {
 function linkCommand() {
   if (onPath() === CLI) return console.log('command: agent-intercom is ready');
   if (!has('npm')) return console.log(`command: npm not found, so use node ${CLI}`);
+  // Never replace another agent-intercom, such as the original package installed globally.
+  const root = spawnSync('npm', ['root', '-g'], { encoding: 'utf8' }).stdout?.trim();
+  if (root && fs.existsSync(path.join(root, 'agent-intercom')) && !linked()) return console.log(`command: another agent-intercom is installed in ${root}, left alone, so use node ${CLI}`);
   const r = spawnSync('npm', ['link'], { cwd: path.dirname(CLI), encoding: 'utf8' });
   if (r.status !== 0) return npmFailed('npm link', r);
   console.log(onPath() === CLI ? 'command: added agent-intercom' : `command: linked, but another agent-intercom comes first on your PATH or npm's bin folder isn't on it, so use node ${CLI}`);
@@ -297,7 +301,7 @@ async function list() {
 // A session active in the last minute is kept, in case it is just starting and has no pid file yet.
 async function clean() {
   if (!fs.existsSync(ROOT)) return console.log(`no mailbox yet at ${ROOT}`);
-  const gone = (await require('./pushd.js').mailboxes()).filter((m) => m.perSession && !m.remote && !m.live && Date.now() - m.lastActive > 60000);
+  const gone = (await require('./pushd.js').mailboxes()).filter((m) => m.perSession && m.known && !m.remote && !m.live && Date.now() - m.lastActive > 60000);
   for (const m of gone) {
     fs.rmSync(m.dir, { recursive: true, force: true });
     console.log(`deleted ${m.name}, offline for ${ago(m.lastActive)}${m.unread ? `, ${m.unread} unread` : ''}`);

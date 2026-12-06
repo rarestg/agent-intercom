@@ -35,7 +35,7 @@ function drop(to, body) {
 }
 
 // A fake Claude Code session: registry entry, key file and a socket that records each JSON line it gets.
-function fakeClaude(name, updatedAt, { hangUp = false } = {}) {
+function fakeClaude(name, updatedAt, { hangUp = false, sessionId = crypto.randomUUID() } = {}) {
   const sock = path.join(tmp, `${name}.sock`);
   const token = crypto.randomBytes(16).toString('hex');
   const lines = [];
@@ -49,7 +49,7 @@ function fakeClaude(name, updatedAt, { hangUp = false } = {}) {
     });
   }).listen(sock);
   const pid = process.pid;
-  const reg = { pid, sessionId: crypto.randomUUID(), name, messagingSocketPath: sock, statusUpdatedAt: updatedAt };
+  const reg = { pid, sessionId, name, messagingSocketPath: sock, statusUpdatedAt: updatedAt };
   // Registry files are keyed by pid, so each fake session gets its own sessions dir entry name via a fake pid file.
   const fakePid = pid + Math.floor(Math.random() * 1000) + 1;
   const hash = crypto.createHash('sha256').update(path.resolve(sock)).digest('hex');
@@ -80,6 +80,18 @@ test('pushes mail into a live Claude session over its peer socket', async () => 
   assert.match(a.lines[1].message.content, /just alpha/);
   a.close();
   b.close();
+});
+
+test('a session named exactly so wins over a newer one whose id starts the same', async () => {
+  const exact = fakeClaude('a', 1);
+  const prefix = fakeClaude('zeta', 2, { sessionId: `a${crypto.randomUUID().slice(1)}` });
+  const m = drop('claude.a', 'for a');
+  await deliver('claude.a', m.file);
+  await settle();
+  assert.match(exact.lines[1]?.message.content || '', /for a/);
+  assert.strictEqual(prefix.lines.length, 0);
+  exact.close();
+  prefix.close();
 });
 
 test('mail waiting for a session is pushed once the session opens', async () => {
@@ -293,14 +305,17 @@ test('leaves mail in the inbox when no live session can take it', async () => {
 });
 
 test('deletes per-session mailboxes once they have been offline for a day', async () => {
-  const box = (name, pid) => {
+  const box = (name, pid, thread) => {
     const d = path.join(MAIL, name);
     for (const sub of ['inbox', 'read', 'pids']) fs.mkdirSync(path.join(d, sub), { recursive: true });
     fs.writeFileSync(path.join(d, 'inbox', '1-a.json'), '{}');
     if (pid) fs.writeFileSync(path.join(d, 'pids', String(pid)), '');
+    if (thread) fs.writeFileSync(path.join(d, 'thread'), thread);
     return d;
   };
-  const gone = box('codex.dead', 2 ** 22 + 1); // a pid above Linux's pid_max is never alive
+  const gone = box('gemini.dead', 2 ** 22 + 1, 'conv-dead'); // a pid above Linux's pid_max is never alive
+  const custom = box('codex.cafe'); // a fixed name from --codex-name, not made for one session
+  const unjudged = box('codex.beef', null, 'thr-beef'); // no Codex daemon answers, so it can't be judged
   const quiet = box('claude.closed');
   const served = box('gemini.open', process.pid);
   const shared = box('codex');
@@ -318,7 +333,7 @@ test('deletes per-session mailboxes once they have been offline for a day', asyn
   await prune(now + 25 * 3600 * 1000);
   s.close();
   assert.ok(!fs.existsSync(gone) && !fs.existsSync(quiet), 'offline for a day: deleted');
-  for (const d of [served, named, shared, file, far]) assert.ok(fs.existsSync(d), `${d} kept`);
+  for (const d of [served, named, shared, file, far, custom, unjudged]) assert.ok(fs.existsSync(d), `${d} kept`);
 });
 
 test('a Codex thread mailbox is deleted a day after the daemon unloads the thread, though the shared server runs', async () => {

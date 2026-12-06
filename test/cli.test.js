@@ -10,13 +10,14 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-cli-'));
 const run = (...args) => spawnSync('node', [CLI, ...args], { encoding: 'utf8', env: { ...process.env, AGENT_MAIL_DIR: dir, CLAUDE_CONFIG_DIR: dir }, timeout: 5000 });
 
 test('list shows mailboxes only, and clean deletes the offline sessions', () => {
-  for (const n of ['codex.4f2a', 'claude.open', 'codex', 'claude-gpu']) fs.mkdirSync(path.join(dir, n, 'inbox'), { recursive: true });
+  for (const n of ['gemini.4f2a', 'claude.open', 'codex', 'claude-gpu']) fs.mkdirSync(path.join(dir, n, 'inbox'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'claude.open', 'pids'));
   fs.writeFileSync(path.join(dir, 'claude.open', 'pids', String(process.pid)), '');
   fs.writeFileSync(path.join(dir, 'claude-gpu', 'remote'), '');
   fs.writeFileSync(path.join(dir, 'claude.open', 'cwd'), '/home/me/src/my-app');
+  fs.writeFileSync(path.join(dir, 'gemini.4f2a', 'thread'), 'conv-4f2a');
   const old = new Date(Date.now() - 3600 * 1000);
-  fs.utimesSync(path.join(dir, 'codex.4f2a', 'inbox'), old, old); // an hour quiet, so clean takes it
+  fs.utimesSync(path.join(dir, 'gemini.4f2a', 'inbox'), old, old); // an hour quiet, so clean takes it
   fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
   // A live Claude session with no mailbox yet, busy by its own registry.
   fs.mkdirSync(path.join(dir, 'sessions'), { recursive: true });
@@ -26,13 +27,13 @@ test('list shows mailboxes only, and clean deletes the offline sessions', () => 
   fs.rmSync(path.join(dir, 'sessions'), { recursive: true });
   assert.match(out, /^claude\.busy-one +working, started .* api$/m);
   assert.match(out, /^claude\.open +online, started .* my-app$/m);
-  assert.match(out, /^codex\.4f2a +offline for 1h +0$/m);
+  assert.match(out, /^gemini\.4f2a +offline for 1h +0$/m);
   assert.match(out, /^claude-gpu +on another machine/m);
   assert.match(out, /^codex +offline for \d+m, kept/m);
   assert.doesNotMatch(out, /^bin /m);
-  assert.match(run('clean').stdout, /^deleted codex\.4f2a, offline for 1h$/m);
+  assert.match(run('clean').stdout, /^deleted gemini\.4f2a, offline for 1h$/m);
   for (const n of ['claude.open', 'codex', 'claude-gpu']) assert.ok(fs.existsSync(path.join(dir, n)), `${n} kept`);
-  assert.ok(!fs.existsSync(path.join(dir, 'codex.4f2a')));
+  assert.ok(!fs.existsSync(path.join(dir, 'gemini.4f2a')));
 });
 
 test('watch refuses a name that would leave the mailbox', () => {
@@ -52,10 +53,11 @@ test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 test('install adds the skills for Claude Code and Codex, and uninstall removes only its own', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-home-'));
   fs.mkdirSync(path.join(home, '.claude'));
+  fs.mkdirSync(path.join(home, '.codex'));
   fs.mkdirSync(path.join(home, '.agents', 'skills', 'team'), { recursive: true }); // the user's own skill of the same name
   fs.writeFileSync(path.join(home, '.agents', 'skills', 'team', 'SKILL.md'), 'mine');
   // No CLIs on PATH, so only the skill step does anything.
-  const sh = (...args) => spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', env: { HOME: home, PATH: '/usr/bin:/bin', AGENT_MAIL_DIR: dir }, timeout: 5000 });
+  const sh = (...args) => spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', env: { HOME: home, PATH: '/usr/bin:/bin', AGENT_MAIL_DIR: dir, npm_config_prefix: path.join(home, 'npm') }, timeout: 5000 });
   sh('install', '--no-push');
   assert.match(fs.readFileSync(path.join(home, '.claude', 'skills', 'team', 'SKILL.md'), 'utf8'), /^name: team$/m);
   assert.strictEqual(fs.readFileSync(path.join(home, '.agents', 'skills', 'team', 'SKILL.md'), 'utf8'), 'mine');

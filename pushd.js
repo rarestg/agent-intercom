@@ -147,7 +147,9 @@ function agyPush(sess, m) {
 
 async function target(kind, want) {
   if (kind === 'claude') {
-    const s = pick(claudeSessions(), want, (x, w) => x.name === w || x.name?.replace(/[^\w-]+/g, '-') === w || x.sessionId?.startsWith(w));
+    // A session named exactly so wins over one whose id merely starts with the same characters.
+    const all = claudeSessions();
+    const s = pick(all, want, (x, w) => x.name === w || x.name?.replace(/[^\w-]+/g, '-') === w) || pick(all, want, (x, w) => x.sessionId?.startsWith(w));
     return s && { push: (m) => claudePush(s, m) };
   }
   if (kind === 'codex') return codexTarget(want);
@@ -250,7 +252,11 @@ async function mailboxes() {
     out.push({
       name: n,
       dir: d,
-      perSession: /^(claude|codex|gemini)\.[\w.-]+$/.test(n),
+      // Made for one session: a Claude session name, or a Codex or agy mailbox that holds its thread. A custom name
+      // like codex.cafe has no thread file, so cleanup leaves it alone.
+      perSession: /^claude\.[\w.-]+$/.test(n) || (/^(codex|gemini)\.[\w.-]+$/.test(n) && thread !== null),
+      // A Codex thread whose daemon didn't answer can't be judged, so cleanup waits for an answer.
+      known: !(n.startsWith('codex.') && thread && !loaded),
       remote: read('remote') !== null,
       live: n.startsWith('codex.') && thread && loaded ? loaded.has(thread) : served || claude.has(n),
       started: Number(read('alive')) || 0,
@@ -265,7 +271,7 @@ async function mailboxes() {
   }
   // A live Claude session that hasn't made a mail call has no mailbox yet, but push reaches it.
   for (const [n, [s, ...more]] of claude) {
-    if (s.name && !out.some((m) => m.name === n)) out.push({ name: n, dir: null, perSession: true, remote: false, live: true, started: s.startedAt || 0, lastActive: 0, thread: null, cwd: s.cwd || null, sessions: more.length + 1, status: s.status || null, unread: 0 });
+    if (s.name && !out.some((m) => m.name === n)) out.push({ name: n, dir: null, perSession: true, remote: false, live: true, started: s.startedAt || 0, lastActive: 0, thread: null, known: true, cwd: s.cwd || null, sessions: more.length + 1, status: s.status || null, unread: 0 });
   }
   return out;
 }
@@ -276,7 +282,7 @@ async function mailboxes() {
 const PRUNE_AFTER_MS = 24 * 3600 * 1000;
 async function prune(now = Date.now()) {
   for (const m of await mailboxes()) {
-    if (!m.perSession || m.remote || !m.dir) continue;
+    if (!m.perSession || m.remote || !m.dir || !m.known) continue;
     const mark = path.join(m.dir, 'offline');
     if (m.live) { fs.rmSync(mark, { force: true }); continue; }
     let since = NaN;

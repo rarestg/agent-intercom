@@ -318,10 +318,9 @@ const fmt = (msgs) =>
     : 'no new messages';
 
 async function check({ wait_seconds = 0 }, meta) {
-  const name = me(meta);
   const end = Date.now() + Math.min(Number(wait_seconds) || 0, 300) * 1000;
   for (;;) {
-    const msgs = drain(name);
+    const msgs = drain(me(meta)); // again on each pass, so a rename mid-wait doesn't drain the old name's mail
     if (msgs.length || Date.now() >= end) return fmt(msgs);
     await new Promise((r) => setTimeout(r, 400));
   }
