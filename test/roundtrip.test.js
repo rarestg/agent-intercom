@@ -196,6 +196,10 @@ test('a live Claude session without its own server still counts as online', asyn
   fs.writeFileSync(path.join(cfg, 'sessions', '1.json'), JSON.stringify({ pid: process.pid, name: 'old-timer', messagingSocketPath: sock }));
   const codex = client('codex', dir, cfg);
   await codex.init();
+  assert.match((await codex.call('mail_peers')).content[0].text, /^claude\.old-timer - online/m, 'listed before it has a mailbox');
+  fs.writeFileSync(path.join(cfg, 'sessions', '3.json'), JSON.stringify({ pid: process.pid, name: 'old-timer', messagingSocketPath: sock }));
+  assert.match((await codex.call('mail_peers')).content[0].text, /^claude\.old-timer - online.*2 sessions share this name/m);
+  fs.rmSync(path.join(cfg, 'sessions', '3.json'));
   assert.match((await codex.call('mail_send', { to: 'claude.old-timer', body: 'hi' })).content[0].text, /^sent /);
   assert.match((await codex.call('mail_send', { to: 'claude.gone', body: 'hi' })).content[0].text, /not online/);
   // A registry entry whose socket is gone can't take a push.

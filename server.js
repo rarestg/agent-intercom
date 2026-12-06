@@ -179,18 +179,23 @@ function running(name) {
   return pids.some((p) => { try { process.kill(Number(p), 0); return true; } catch { return false; } });
 }
 // A live Claude Code session can take pushed mail even without its own server, e.g. one started before the install.
-function claudeSessionLive(name) {
+// The live Claude Code sessions that push can reach, by mailbox name.
+function liveClaude() {
   let files = [];
   try { files = fs.readdirSync(CLAUDE_SESSIONS).filter((f) => /^\d+\.json$/.test(f)); } catch {}
-  return files.some((f) => {
+  const out = new Map();
+  for (const f of files) {
     try {
       const r = JSON.parse(fs.readFileSync(path.join(CLAUDE_SESSIONS, f), 'utf8'));
-      if (`claude.${cleanName(r.name || '')}` !== name || !fs.existsSync(r.messagingSocketPath || '')) return false;
+      if (!r.name || !fs.existsSync(r.messagingSocketPath || '')) continue;
       process.kill(r.pid, 0);
-      return true;
-    } catch { return false; }
-  });
+      const name = `claude.${cleanName(r.name)}`;
+      out.set(name, [...(out.get(name) || []), r]);
+    } catch {}
+  }
+  return out;
 }
+const claudeSessionLive = (name) => liveClaude().has(name);
 // The Codex daemon keeps a thread loaded until about a minute after its last TUI closes, so a Codex thread mailbox
 // is online while its server runs and the daemon has the thread loaded (loadedThreads, null when unknown).
 // An agy conversation mailbox is online while its server runs and a live agy process is registered with that
@@ -343,15 +348,19 @@ async function peers(meta) {
   const loaded = await loadedThreads();
   await adoptCodexThreads(loaded);
   // Only agent folders (they have an inbox); skips helpers like bin/.
-  const dirs = fs.readdirSync(ROOT, { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(path.join(ROOT, d.name, 'inbox')));
+  const claude = liveClaude();
+  // A live Claude session is listed before it makes a mail call of its own, since push reaches it already.
+  const names = new Set([...fs.readdirSync(ROOT, { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(path.join(ROOT, d.name, 'inbox'))).map((d) => d.name), ...claude.keys()]);
   const rows = [];
-  for (const d of dirs) {
-    const a = path.join(ROOT, d.name, 'alive');
-    const t = fs.existsSync(a) ? new Date(Number(fs.readFileSync(a, 'utf8'))).toISOString() : 'never started';
+  for (const n of [...names].sort()) {
+    const a = path.join(ROOT, n, 'alive');
+    const started = fs.existsSync(a) ? Number(fs.readFileSync(a, 'utf8')) : claude.get(n)?.[0].startedAt;
+    const t = started ? new Date(started).toISOString() : 'never started';
     let thread = null;
-    try { thread = fs.readFileSync(path.join(ROOT, d.name, 'thread'), 'utf8'); } catch {}
-    const title = thread && (d.name.startsWith('codex.') ? (titles ||= codexTitles())[thread] : agyTitle(thread));
-    rows.push(`${d.name}${d.name === self ? ' (you)' : ''} - ${(await online(d.name, loaded)) ? 'online' : 'offline'}${title ? `, "${title}"` : ''}, last started ${t}`);
+    try { thread = fs.readFileSync(path.join(ROOT, n, 'thread'), 'utf8'); } catch {}
+    const title = thread && (n.startsWith('codex.') ? (titles ||= codexTitles())[thread] : agyTitle(thread));
+    const shared = claude.get(n)?.length > 1 ? `, ${claude.get(n).length} sessions share this name and its mail, so /rename one` : '';
+    rows.push(`${n}${n === self ? ' (you)' : ''} - ${(await online(n, loaded)) ? 'online' : 'offline'}${title ? `, "${title}"` : ''}, last started ${t}${shared}`);
   }
   return rows.join('\n');
 }

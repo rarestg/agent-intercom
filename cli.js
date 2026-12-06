@@ -253,7 +253,7 @@ async function list() {
   const ask = rows.filter((m) => m.live && m.thread && !m.cwd);
   const threads = ask.length ? await require('./codex-ws.js').interactiveThreads(ask.map((m) => m.thread)) : null;
   for (const m of ask) m.cwd = threads?.get(m.thread)?.cwd || null;
-  const state = (m) => (m.remote ? 'on another machine' : m.live ? `online, started ${m.started ? ago(m.started) : '?'} ago` : `offline for ${m.lastActive ? ago(m.lastActive) : '?'}${m.perSession ? '' : ', kept'}`);
+  const state = (m) => (m.remote ? 'on another machine' : m.sessions > 1 ? `online, ${m.sessions} sessions share this name` : m.live ? `online, started ${m.started ? ago(m.started) : '?'} ago` : `offline for ${m.lastActive ? ago(m.lastActive) : '?'}${m.perSession ? '' : ', kept'}`);
   const w = Math.max(4, ...rows.map((m) => m.name.length));
   const sw = Math.max(5, ...rows.map((m) => state(m).length));
   console.log(`${'NAME'.padEnd(w)}  ${'STATE'.padEnd(sw)}  UNREAD  FOLDER`);

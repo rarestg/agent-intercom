@@ -231,7 +231,11 @@ function recoverClaims(name) {
 // Last active: when its inbox or pid files last changed. A server touches its pid file on every call.
 async function mailboxes() {
   const loaded = await loadedThreads();
-  const claude = new Map(claudeSessions().map((s) => [`claude.${s.name?.replace(/[^\w-]+/g, '-')}`, s.cwd]));
+  const claude = new Map();
+  for (const s of claudeSessions()) {
+    const n = `claude.${s.name?.replace(/[^\w-]+/g, '-')}`;
+    claude.set(n, [...(claude.get(n) || []), s]);
+  }
   const out = [];
   for (const n of fs.readdirSync(ROOT)) {
     const d = path.join(ROOT, n);
@@ -252,10 +256,15 @@ async function mailboxes() {
       started: Number(read('alive')) || 0,
       lastActive: Math.max(...files.map((f) => { try { return fs.statSync(path.join(d, f)).mtimeMs; } catch { return 0; } })),
       thread,
-      cwd: read('cwd') || claude.get(n) || null,
+      cwd: read('cwd') || claude.get(n)?.[0].cwd || null,
+      sessions: claude.get(n)?.length || 0,
       unread: fs.readdirSync(path.join(d, 'inbox')).filter((f) => f.endsWith('.json')).length,
     });
     } catch {}
+  }
+  // A live Claude session that hasn't made a mail call has no mailbox yet, but push reaches it.
+  for (const [n, [s, ...more]] of claude) {
+    if (s.name && !out.some((m) => m.name === n)) out.push({ name: n, dir: null, perSession: true, remote: false, live: true, started: s.startedAt || 0, lastActive: 0, thread: null, cwd: s.cwd || null, sessions: more.length + 1, unread: 0 });
   }
   return out;
 }
@@ -266,7 +275,7 @@ async function mailboxes() {
 const PRUNE_AFTER_MS = 24 * 3600 * 1000;
 async function prune(now = Date.now()) {
   for (const m of await mailboxes()) {
-    if (!m.perSession || m.remote) continue;
+    if (!m.perSession || m.remote || !m.dir) continue;
     const mark = path.join(m.dir, 'offline');
     if (m.live) { fs.rmSync(mark, { force: true }); continue; }
     let since = NaN;
