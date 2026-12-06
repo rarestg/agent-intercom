@@ -85,6 +85,10 @@ This is a local mailbox with no authentication. Any process running as you can w
 
 Report problems as described in [SECURITY.md](SECURITY.md).
 
+## Future work
+
+- **Groups.** Name a set of sessions, like one team on one project, so they see and message only each other. See [docs/groups.md](docs/groups.md).
+
 ## Commands
 
 Run these from the checkout.
