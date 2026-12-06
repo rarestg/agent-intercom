@@ -219,7 +219,7 @@ test('each Codex thread gets its own mailbox from the thread id in _meta', async
   const daemon = fakeDaemon(path.join(daemonDir, 'd.sock'), (m, c) => {
     if (m.method === 'initialize') return daemonReply(c, { id: m.id, result: {} });
     if (m.method === 'thread/loaded/list') daemonReply(c, { id: m.id, result: { data: [...loaded] } });
-    if (m.method === 'thread/read') daemonReply(c, { id: m.id, result: { thread: { id: m.params.threadId, ephemeral: m.params.threadId === E } } });
+    if (m.method === 'thread/read') daemonReply(c, { id: m.id, result: { thread: { id: m.params.threadId, ephemeral: m.params.threadId === E, cwd: '/src/parser' } } });
   });
   // E is an ephemeral thread that push never targets, and codex.cafe is someone's custom mailbox.
   const E = '01a1aaaa-0000-0000-0000-00000000cafe';
@@ -233,6 +233,7 @@ test('each Codex thread gets its own mailbox from the thread id in _meta', async
   // The daemon lists every open thread, so they are reachable before any of them makes a mail call.
   const listed = (await claude.call('mail_peers')).content[0].text;
   assert.match(listed, /^codex\.0657 - online, "Fix the parser"/m);
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'codex.0657', 'cwd'), 'utf8'), '/src/parser', 'the thread\'s folder, for list');
   assert.match(listed, /^codex\.cafe - offline/m, 'the custom mailbox stays as it was, and the ephemeral thread is not adopted');
   assert.ok(!fs.existsSync(path.join(dir, 'codex.cafe', 'thread')), 'an existing mailbox is never taken over');
   assert.doesNotMatch(listed, /0000cafe/, 'an ephemeral thread is not adopted');

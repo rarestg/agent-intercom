@@ -147,9 +147,10 @@ async function loadedThreads(timeoutMs = 3000) {
 // Interactive sessions only: push never targets ephemeral threads or a session's background subagents.
 const interactive = (t) => t && !t.ephemeral && !t.parentThreadId && !(t.source && typeof t.source === 'object' && t.source.subAgent);
 
-// The interactive threads among the loaded ones, by id, read from the daemon that has them loaded. Null when unknown.
+// The interactive threads among the loaded ones, as a map from id to thread, read from the daemon that has them
+// loaded. Null when unknown.
 async function interactiveThreads(ids, timeoutMs = 3000) {
-  const out = new Set();
+  const out = new Map();
   let socks;
   try { socks = daemonSocks(); } catch { return null; }
   for (const sock of socks) {
@@ -157,7 +158,11 @@ async function interactiveThreads(ids, timeoutMs = 3000) {
     try { s = await session({ sock, timeoutMs }); } catch { continue; }
     try {
       const loaded = new Set((await s.call('thread/loaded/list', {})).result?.data || []);
-      for (const id of ids) if (loaded.has(id) && interactive((await s.call('thread/read', { threadId: id })).result?.thread)) out.add(id);
+      for (const id of ids) {
+        if (!loaded.has(id)) continue;
+        const t = (await s.call('thread/read', { threadId: id })).result?.thread;
+        if (interactive(t)) out.set(id, t);
+      }
     } catch { return null; } finally { s.close(); }
   }
   return out;

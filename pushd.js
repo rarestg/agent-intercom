@@ -231,11 +231,12 @@ function recoverClaims(name) {
 // Last active: when its inbox or pid files last changed. A server touches its pid file on every call.
 async function mailboxes() {
   const loaded = await loadedThreads();
-  const claude = new Set(claudeSessions().map((s) => `claude.${s.name?.replace(/[^\w-]+/g, '-')}`));
+  const claude = new Map(claudeSessions().map((s) => [`claude.${s.name?.replace(/[^\w-]+/g, '-')}`, s.cwd]));
   const out = [];
   for (const n of fs.readdirSync(ROOT)) {
     const d = path.join(ROOT, n);
     if (!fs.existsSync(path.join(d, 'inbox'))) continue;
+    try { // a mailbox can vanish mid-read, deleted by a rename or by clean
     const read = (f) => { try { return fs.readFileSync(path.join(d, f), 'utf8'); } catch { return null; } };
     let pids = [];
     try { pids = fs.readdirSync(path.join(d, 'pids')); } catch {}
@@ -250,8 +251,11 @@ async function mailboxes() {
       live: n.startsWith('codex.') && thread && loaded ? loaded.has(thread) : served || claude.has(n),
       started: Number(read('alive')) || 0,
       lastActive: Math.max(...files.map((f) => { try { return fs.statSync(path.join(d, f)).mtimeMs; } catch { return 0; } })),
+      thread,
+      cwd: read('cwd') || claude.get(n) || null,
       unread: fs.readdirSync(path.join(d, 'inbox')).filter((f) => f.endsWith('.json')).length,
     });
+    } catch {}
   }
   return out;
 }

@@ -36,7 +36,6 @@ function opt(f, d) {
 }
 const NAME = /^[\w-]+(\.[\w-]+)*$/; // the mailbox name rule server.js enforces
 
-// `npx agent-intercom serve` is the stable command; --local pins this checkout instead.
 // Always this checkout: the agent-intercom package on npm is the original project, without per-session names.
 function serverCommand() {
   return { command: 'node', args: [path.join(__dirname, 'server.js')] };
@@ -44,18 +43,28 @@ function serverCommand() {
 
 // The agent-intercom command, through npm link, so it follows this checkout. npm's global folder belongs to root
 // with some Node installs, and then the link needs sudo, which install leaves to the user.
-const CLI = path.join(__dirname, 'cli.js');
-const onPath = () => { try { return fs.realpathSync(spawnSync('which', ['agent-intercom'], { encoding: 'utf8' }).stdout.trim()); } catch { return null; } };
+const CLI = fs.realpathSync(path.join(__dirname, 'cli.js'));
+const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
+const onPath = () => real(spawnSync('which', ['agent-intercom'], { encoding: 'utf8' }).stdout?.trim() || '');
+// npm's global copy, which npm link makes a link to this checkout, whether or not its bin folder is on PATH.
+const linked = () => { const r = spawnSync('npm', ['root', '-g'], { encoding: 'utf8' }); return r.status === 0 && real(path.join(r.stdout.trim(), 'agent-intercom')) === path.dirname(CLI); };
+const npmFailed = (what, r) => {
+  const err = (r.stderr || '').split('\n').find((l) => /ERR!/.test(l)) || r.error?.message || 'unknown error';
+  const sudo = /EACCES|EPERM/.test(r.stderr || '') ? `Run \`sudo ${what}\` in ${path.dirname(CLI)}, or use node ${CLI}` : `Use node ${CLI} instead`;
+  console.log(`command: ${what} failed with ${err.trim()}\n  ${sudo}.`);
+};
 function linkCommand() {
   if (onPath() === CLI) return console.log('command: agent-intercom is ready');
-  const r = spawnSync('npm', ['link'], { cwd: __dirname, encoding: 'utf8' });
-  if (r.status !== 0) return console.log(`command: npm link failed, so run \`sudo npm link\` in ${__dirname}, or use node ${CLI}`);
-  console.log(onPath() === CLI ? 'command: added agent-intercom' : `command: linked, but npm's global bin folder isn't on your PATH, so use node ${CLI}`);
+  if (!has('npm')) return console.log(`command: npm not found, so use node ${CLI}`);
+  const r = spawnSync('npm', ['link'], { cwd: path.dirname(CLI), encoding: 'utf8' });
+  if (r.status !== 0) return npmFailed('npm link', r);
+  console.log(onPath() === CLI ? 'command: added agent-intercom' : `command: linked, but another agent-intercom comes first on your PATH or npm's bin folder isn't on it, so use node ${CLI}`);
 }
 function unlinkCommand() {
-  if (onPath() !== CLI) return;
+  if (!has('npm') || !linked()) return;
   const r = spawnSync('npm', ['unlink', '-g', 'agent-intercom'], { encoding: 'utf8' });
-  console.log(r.status === 0 ? 'command: removed agent-intercom' : 'command: npm unlink failed, so run `sudo npm unlink -g agent-intercom`');
+  if (r.status !== 0) return npmFailed('npm unlink -g agent-intercom', r);
+  console.log('command: removed agent-intercom');
 }
 
 const has = (bin) => spawnSync('which', [bin]).status === 0;
@@ -107,7 +116,7 @@ function installGemini(name) {
   const r = spawnSync('agy', ['mcp', 'add', '-e', `AGENT_NAME=${name}`, ...mailEnv.flatMap((v) => ['-e', v]), 'agent-intercom', '--', command, ...args], { encoding: 'utf8' });
   if (r.status !== 0) return console.log(`gemini: failed\n${r.stderr}`);
   // The hook lets each live agy session register itself so the push daemon can reach it. It is copied into the
-  // mailbox because __dirname may be npx's cache, which npm can delete at any time.
+  // mailbox, where the sandbox rules below let a sandboxed session run it.
   const script = path.join(ROOT, 'bin', 'agy-register.sh');
   fs.mkdirSync(path.dirname(script), { recursive: true });
   fs.copyFileSync(path.join(__dirname, 'agy-register.sh'), script);
@@ -157,12 +166,7 @@ function uninstallGemini() {
   console.log('gemini: removed session hook');
 }
 
-// The push daemon has to outlive npx's cache, so it runs from a stable checkout or global install.
 function pushInstall() {
-  if (__dirname.includes(`${path.sep}_npx${path.sep}`)) {
-    console.error('push: run this from a global install (npm i -g agent-intercom) or a git checkout, not npx');
-    process.exit(1);
-  }
   const node = process.execPath;
   const script = path.join(__dirname, 'pushd.js');
   const mailDir = process.env.AGENT_MAIL_DIR; // a custom mailbox has to reach the daemon too
@@ -244,17 +248,23 @@ const ago = (t) => {
 async function list() {
   if (!fs.existsSync(ROOT)) return console.log(`no mailbox yet at ${ROOT}`);
   const rows = (await require('./pushd.js').mailboxes()).sort((a, b) => b.live - a.live || a.name.localeCompare(b.name));
-  const state = (m) => (m.remote ? 'on another machine' : m.live ? `online, started ${m.started ? ago(m.started) : '?'} ago` : `offline for ${ago(m.lastActive)}`);
+  // A Codex thread whose server predates folder tracking: ask the daemon.
+  const ask = rows.filter((m) => m.live && m.thread && !m.cwd);
+  const threads = ask.length ? await require('./codex-ws.js').interactiveThreads(ask.map((m) => m.thread)) : null;
+  for (const m of ask) m.cwd = threads?.get(m.thread)?.cwd || null;
+  const state = (m) => (m.remote ? 'on another machine' : m.live ? `online, started ${m.started ? ago(m.started) : '?'} ago` : `offline for ${m.lastActive ? ago(m.lastActive) : '?'}`);
   const w = Math.max(4, ...rows.map((m) => m.name.length));
   const sw = Math.max(5, ...rows.map((m) => state(m).length));
-  console.log(`${'NAME'.padEnd(w)}  ${'STATE'.padEnd(sw)}  UNREAD`);
-  for (const m of rows) console.log(`${m.name.padEnd(w)}  ${state(m).padEnd(sw)}  ${m.unread}`);
+  console.log(`${'NAME'.padEnd(w)}  ${'STATE'.padEnd(sw)}  UNREAD  FOLDER`);
+  for (const m of rows) console.log(`${m.name.padEnd(w)}  ${state(m).padEnd(sw)}  ${String(m.unread).padEnd(6)}  ${m.cwd ? path.basename(m.cwd) : ''}`.trimEnd());
 }
 
 // Deletes every offline per-session mailbox now, unread mail included, as prune does after a day. Keeps the plain
 // claude, codex and gemini mailboxes, custom names and bridged ones.
+// A session active in the last minute is kept, in case it is just starting and has no pid file yet.
 async function clean() {
-  const gone = (await require('./pushd.js').mailboxes()).filter((m) => m.perSession && !m.remote && !m.live);
+  if (!fs.existsSync(ROOT)) return console.log(`no mailbox yet at ${ROOT}`);
+  const gone = (await require('./pushd.js').mailboxes()).filter((m) => m.perSession && !m.remote && !m.live && Date.now() - m.lastActive > 60000);
   for (const m of gone) {
     fs.rmSync(m.dir, { recursive: true, force: true });
     console.log(`deleted ${m.name}, offline for ${ago(m.lastActive)}${m.unread ? `, ${m.unread} unread` : ''}`);

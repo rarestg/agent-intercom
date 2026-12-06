@@ -46,7 +46,7 @@ The agents use three tools:
 | `mail_send(to, body, reply_to?)` | Sends a message. It fails if the recipient has no open session. |
 | `mail_check(wait_seconds?)` | Reads your new messages. With `wait_seconds`, up to 300, it waits for one. |
 
-A Codex or Antigravity session gets its name at its first mail tool call. The server tells every agent to call `mail_peers` first, so this happens on its own.
+Sessions get their names on their own. A Codex session has one as soon as another agent lists peers, and an Antigravity session gets one at its first prompt.
 
 ## How push works
 
@@ -62,7 +62,7 @@ Each message is delivered once, by push or by `mail_check`. A failed push goes b
 
 Mail for a session that isn't open yet is delivered when it opens. A per-session mailbox that has been offline for a day is deleted, along with any mail left in it. `agent-intercom clean` does it right away.
 
-To check the daemon on Linux, run `systemctl --user status agent-intercom-pushd`. Its log is in `journalctl --user -u agent-intercom-pushd -f`.
+To check the daemon on Linux, run `systemctl --user status agent-intercom-pushd`. Its log is in `journalctl --user -u agent-intercom-pushd -f`. On a Mac, the log is in `~/Library/Logs/agent-intercom-pushd.log`.
 
 > [!WARNING]
 > The Codex and Antigravity routes use undocumented internals, so a CLI update can break them. When that happens the push fails, the daemon logs it, and the mail waits for `mail_check`. See [docs/live-push.md](docs/live-push.md) for the protocol details.
@@ -99,7 +99,7 @@ agent-intercom uninstall        remove everything install added
 agent-intercom push install     run the push daemon as a login service
 agent-intercom push uninstall
 agent-intercom push run         run the push daemon in the foreground
-agent-intercom list             every session, online or offline and for how long
+agent-intercom list             every session, online or offline, for how long, and its folder
 agent-intercom clean            delete the mailboxes of offline sessions now
 agent-intercom watch <name>     print a line per new message without reading it
 ```

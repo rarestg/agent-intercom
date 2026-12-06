@@ -60,14 +60,22 @@ const shortName = (base, id) => {
 
 const seen = new Set(); // mailboxes this server has registered its pid in
 // Runs on every tool call, so a mailbox the push daemon's cleanup removed comes back on the session's next call.
-function register(name, thread) {
+function register(name, thread, cwd) {
   ensure(dir(name, 'inbox'));
   ensure(dir(name, 'read'));
   ensure(dir(name, 'pids'));
   if (!seen.has(name)) fs.writeFileSync(path.join(ROOT, name, 'alive'), String(Date.now()));
   fs.writeFileSync(path.join(ROOT, name, 'pids', String(process.pid)), '');
   publishThread(name, thread);
+  if (cwd) publishCwd(name, cwd);
   seen.add(name);
+}
+// The session's folder, which agent-intercom list shows.
+function publishCwd(name, cwd) {
+  const f = path.join(ROOT, name, 'cwd');
+  let cur = null;
+  try { cur = fs.readFileSync(f, 'utf8'); } catch {}
+  if (cur !== cwd) fs.writeFileSync(f, cwd);
 }
 // The push daemon reads this to find the session, so it is only ever replaced whole, never seen half-written.
 function publishThread(name, thread) {
@@ -84,11 +92,12 @@ async function adoptCodexThreads(loaded) {
   for (const n of fs.readdirSync(ROOT)) if (n.startsWith('codex.')) try { owned.add(fs.readFileSync(path.join(ROOT, n, 'thread'), 'utf8')); } catch {}
   const fresh = [...loaded].filter((id) => !owned.has(id) && /^[\w-]+$/.test(id));
   if (!fresh.length) return;
-  for (const id of (await interactiveThreads(fresh)) || []) {
+  for (const [id, t] of (await interactiveThreads(fresh)) || []) {
     const name = shortName('codex', id);
     for (const sub of ['inbox', 'read', 'pids']) ensure(dir(name, sub));
     fs.writeFileSync(path.join(ROOT, name, 'alive'), String(Date.now()));
     publishThread(name, id);
+    if (t.cwd) publishCwd(name, t.cwd);
   }
 }
 
@@ -100,6 +109,10 @@ function me(meta) {
   if (BASE === 'codex' && /^[\w-]+$/.test(meta?.threadId || '')) {
     const name = shortName('codex', meta.threadId);
     register(name, meta.threadId);
+    // One Codex server serves threads from many folders, so the thread's own folder comes from the daemon, once.
+    if (!fs.existsSync(path.join(ROOT, name, 'cwd'))) {
+      interactiveThreads([meta.threadId]).then((m) => { const t = m?.get(meta.threadId); if (t?.cwd) publishCwd(name, t.cwd); }).catch(() => {});
+    }
     return name;
   }
   if (BASE !== 'claude') {
@@ -111,18 +124,24 @@ function me(meta) {
     const name = conv ? shortName(BASE, conv) : BASE;
     // A new conversation in the same agy process: this server no longer serves the previous mailbox.
     if (agyName && name !== agyName) { fs.rmSync(path.join(ROOT, agyName, 'pids', String(process.pid)), { force: true }); seen.delete(agyName); }
-    register(name, conv || undefined);
+    register(name, conv || undefined, process.cwd());
     agyName = name;
     agyConv = conv;
     return name;
   }
   let s = null;
+  let cwd = process.cwd();
   for (const pid of agentAncestors()) {
-    try { s = JSON.parse(fs.readFileSync(path.join(CLAUDE_SESSIONS, `${pid}.json`), 'utf8')).name; break; } catch {}
+    try {
+      const r = JSON.parse(fs.readFileSync(path.join(CLAUDE_SESSIONS, `${pid}.json`), 'utf8'));
+      s = r.name;
+      if (r.cwd) cwd = r.cwd;
+      break;
+    } catch {}
   }
   // An unreadable registry is not a rename: keep the session name we already have.
   const name = s && cleanName(s) ? `claude.${cleanName(s)}` : claudeName || BASE;
-  register(name);
+  register(name, undefined, cwd);
   if (name !== claudeName) {
     // After a /rename, move the old mailbox's mail over file by file, then drop the old mailbox if nothing is left in
     // it, such as a push in flight (.pushing) or a send being written (.tmp).
@@ -139,7 +158,7 @@ function me(meta) {
       try {
         fs.rmdirSync(path.join(old, 'inbox'));
         fs.rmdirSync(path.join(old, 'read'));
-        fs.rmSync(path.join(old, 'alive'), { force: true });
+        for (const f of ['alive', 'cwd', 'offline']) fs.rmSync(path.join(old, f), { force: true });
         fs.rmdirSync(path.join(old, 'pids'));
         fs.rmdirSync(old);
       } catch {}

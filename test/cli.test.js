@@ -14,13 +14,16 @@ test('list shows mailboxes only, and clean deletes the offline sessions', () => 
   fs.mkdirSync(path.join(dir, 'claude.open', 'pids'));
   fs.writeFileSync(path.join(dir, 'claude.open', 'pids', String(process.pid)), '');
   fs.writeFileSync(path.join(dir, 'claude-gpu', 'remote'), '');
+  fs.writeFileSync(path.join(dir, 'claude.open', 'cwd'), '/home/me/src/my-app');
+  const old = new Date(Date.now() - 3600 * 1000);
+  fs.utimesSync(path.join(dir, 'codex.4f2a', 'inbox'), old, old); // an hour quiet, so clean takes it
   fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
   const out = run('list').stdout;
-  assert.match(out, /^claude\.open +online, started/m);
-  assert.match(out, /^codex\.4f2a +offline for \d+m +0$/m);
+  assert.match(out, /^claude\.open +online, started .* my-app$/m);
+  assert.match(out, /^codex\.4f2a +offline for 1h +0$/m);
   assert.match(out, /^claude-gpu +on another machine/m);
   assert.doesNotMatch(out, /^bin /m);
-  assert.match(run('clean').stdout, /^deleted codex\.4f2a, offline for \d+m$/m);
+  assert.match(run('clean').stdout, /^deleted codex\.4f2a, offline for 1h$/m);
   for (const n of ['claude.open', 'codex', 'claude-gpu']) assert.ok(fs.existsSync(path.join(dir, n)), `${n} kept`);
   assert.ok(!fs.existsSync(path.join(dir, 'codex.4f2a')));
 });
