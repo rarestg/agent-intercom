@@ -24,6 +24,7 @@ The PM's attention goes to steering. It hands reading and searching to fast suba
 4. **The loop.**
    - The PM sends one task at a time, with its goal, scope, the check that says it's done and a deadline. The member may move the deadline when it takes the task, by saying what it will run and how long that takes. The PM sets a wake for each deadline, since a silent team wakes nobody. No status pings before a deadline or on a schedule.
    - Questions go numbered in one message. A reply leads with its verdict, and no change needed is a valid one.
+   - The builder hands over only after running the existing tests of the code it touched and checking the rules its brief names. Every reader starts on that first head, and the PM sends their findings as one round, so the builder answers in one push. A verdict is final for its head.
    - The repo's tiers decide how much of the team a change gets, or the PM's judgment of how far it can reach where there are none. A small change gets the builder and the line reader and nobody else.
    - A third round with must-fixes of the same kind means stop and re-plan.
    - Clean up as you go. A change that makes a doc line, test or file stale removes it in the same change.
