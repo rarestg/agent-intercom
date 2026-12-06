@@ -258,13 +258,14 @@ async function mailboxes() {
       thread,
       cwd: read('cwd') || claude.get(n)?.[0].cwd || null,
       sessions: claude.get(n)?.length || 0,
+      status: claude.get(n)?.[0].status || null,
       unread: fs.readdirSync(path.join(d, 'inbox')).filter((f) => f.endsWith('.json')).length,
     });
     } catch {}
   }
   // A live Claude session that hasn't made a mail call has no mailbox yet, but push reaches it.
   for (const [n, [s, ...more]] of claude) {
-    if (s.name && !out.some((m) => m.name === n)) out.push({ name: n, dir: null, perSession: true, remote: false, live: true, started: s.startedAt || 0, lastActive: 0, thread: null, cwd: s.cwd || null, sessions: more.length + 1, unread: 0 });
+    if (s.name && !out.some((m) => m.name === n)) out.push({ name: n, dir: null, perSession: true, remote: false, live: true, started: s.startedAt || 0, lastActive: 0, thread: null, cwd: s.cwd || null, sessions: more.length + 1, status: s.status || null, unread: 0 });
   }
   return out;
 }

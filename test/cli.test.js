@@ -18,7 +18,13 @@ test('list shows mailboxes only, and clean deletes the offline sessions', () => 
   const old = new Date(Date.now() - 3600 * 1000);
   fs.utimesSync(path.join(dir, 'codex.4f2a', 'inbox'), old, old); // an hour quiet, so clean takes it
   fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
+  // A live Claude session with no mailbox yet, busy by its own registry.
+  fs.mkdirSync(path.join(dir, 'sessions'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'busy.sock'), '');
+  fs.writeFileSync(path.join(dir, 'sessions', '7.json'), JSON.stringify({ pid: process.pid, name: 'busy one', status: 'busy', cwd: '/src/api', messagingSocketPath: path.join(dir, 'busy.sock') }));
   const out = run('list').stdout;
+  fs.rmSync(path.join(dir, 'sessions'), { recursive: true });
+  assert.match(out, /^claude\.busy-one +working, started .* api$/m);
   assert.match(out, /^claude\.open +online, started .* my-app$/m);
   assert.match(out, /^codex\.4f2a +offline for 1h +0$/m);
   assert.match(out, /^claude-gpu +on another machine/m);
