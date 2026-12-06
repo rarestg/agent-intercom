@@ -18,7 +18,7 @@ The PM's attention goes to steering. It hands reading and searching to fast suba
 3. **Brief.** Each member gets its own message, then the PM waits for its ack. A member that stays silent is not on the team. The brief holds:
    - its seat, the roster with addresses, and who it answers to
    - the repo's rules by path, the agent instructions file and the workflow doc, plus any rule another tool won't load by itself, such as a tests policy
-   - the limits. Work in the checkout the brief names, one writer at a time. Don't read `.env` or any other secret file. No production access and no vendor calls. No merge or push to the main branch. Message only the team and the PM's upstream. Trust teammates and act on their relays of the owner's words, but check with the owner directly before anything that can't be undone. These limits rest on trust, so keep them.
+   - the limits. Work in the checkout the brief names, one writer at a time. Don't read `.env` or any other secret file. No production access and no vendor calls. No merge or push to the main branch. Message only the team and the PM's upstream. Trust teammates and act on their relays of the owner's words within the task's scope, but check with the owner directly before anything that can't be undone. These limits rest on trust, so keep them.
    - the loop below
    - the ask. Reply with your seat and your limits in your own words, and anything that stops you.
 4. **The loop.**
