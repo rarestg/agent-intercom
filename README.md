@@ -16,11 +16,10 @@ It is a small MCP server and a folder of JSON files in `~/.agent-mail`. It needs
 ```bash
 git clone https://github.com/rarestg/agent-intercom ~/src/github.com/rarestg/agent-intercom
 cd ~/src/github.com/rarestg/agent-intercom
-node cli.js install --local --push
-npm link   # adds the agent-intercom command
+node cli.js install
 ```
 
-This adds the server to every CLI it finds, prints which ones, and starts the push daemon as a login service. Then restart each CLI. For Codex, also run `codex app-server daemon restart`. For Antigravity, install also adds a session hook, and two permission rules that let a session in agy's terminal sandbox run the registration script.
+This adds the server to every CLI it finds and prints which ones. It also starts the push daemon as a login service and adds the `agent-intercom` command. Then restart each CLI. For Codex, also run `codex app-server daemon restart`. For Antigravity, install also adds a session hook, and two permission rules that let a session in agy's terminal sandbox run the registration script.
 
 > [!NOTE]
 > The `agent-intercom` package on npm is the original project this repo was forked from. It doesn't have per-session names, so install from this checkout.
@@ -92,11 +91,11 @@ Report problems as described in [SECURITY.md](SECURITY.md).
 
 ## Commands
 
-After `npm link`, or with `node cli.js` from the checkout.
+If install couldn't add the command, use `node cli.js` from the checkout.
 
 ```text
-agent-intercom install [--only claude|codex|gemini] [--local] [--push]
-agent-intercom uninstall        remove the MCP entries, the agy hook and the push daemon
+agent-intercom install [--only claude|codex|gemini] [--no-push]
+agent-intercom uninstall        remove everything install added
 agent-intercom push install     run the push daemon as a login service
 agent-intercom push uninstall
 agent-intercom push run         run the push daemon in the foreground

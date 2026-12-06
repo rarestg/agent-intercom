@@ -37,10 +37,25 @@ function opt(f, d) {
 const NAME = /^[\w-]+(\.[\w-]+)*$/; // the mailbox name rule server.js enforces
 
 // `npx agent-intercom serve` is the stable command; --local pins this checkout instead.
+// Always this checkout: the agent-intercom package on npm is the original project, without per-session names.
 function serverCommand() {
-  return flag('--local')
-    ? { command: 'node', args: [path.join(__dirname, 'server.js')] }
-    : { command: 'npx', args: ['-y', 'agent-intercom', 'serve'] };
+  return { command: 'node', args: [path.join(__dirname, 'server.js')] };
+}
+
+// The agent-intercom command, through npm link, so it follows this checkout. npm's global folder belongs to root
+// with some Node installs, and then the link needs sudo, which install leaves to the user.
+const CLI = path.join(__dirname, 'cli.js');
+const onPath = () => { try { return fs.realpathSync(spawnSync('which', ['agent-intercom'], { encoding: 'utf8' }).stdout.trim()); } catch { return null; } };
+function linkCommand() {
+  if (onPath() === CLI) return console.log('command: agent-intercom is ready');
+  const r = spawnSync('npm', ['link'], { cwd: __dirname, encoding: 'utf8' });
+  if (r.status !== 0) return console.log(`command: npm link failed, so run \`sudo npm link\` in ${__dirname}, or use node ${CLI}`);
+  console.log(onPath() === CLI ? 'command: added agent-intercom' : `command: linked, but npm's global bin folder isn't on your PATH, so use node ${CLI}`);
+}
+function unlinkCommand() {
+  if (onPath() !== CLI) return;
+  const r = spawnSync('npm', ['unlink', '-g', 'agent-intercom'], { encoding: 'utf8' });
+  console.log(r.status === 0 ? 'command: removed agent-intercom' : 'command: npm unlink failed, so run `sudo npm unlink -g agent-intercom`');
 }
 
 const has = (bin) => spawnSync('which', [bin]).status === 0;
@@ -217,6 +232,7 @@ function uninstall() {
   }
   uninstallGemini();
   pushUninstall();
+  unlinkCommand();
 }
 
 const ago = (t) => {
@@ -276,7 +292,8 @@ switch (cmd) {
     if (!only || only === 'claude') installClaude(opt('--claude-name', 'claude'));
     if (!only || only === 'codex') installCodex(opt('--codex-name', 'codex'));
     if (!only || only === 'gemini') installGemini(opt('--gemini-name', 'gemini'));
-    if (flag('--push')) pushInstall();
+    if (!flag('--no-push')) pushInstall();
+    linkCommand();
     break;
   }
   case 'push':
@@ -302,8 +319,9 @@ switch (cmd) {
   default:
     console.log(`agent-intercom <command>
 
-  install [--only claude|codex|gemini] [--claude-name N] [--codex-name N] [--gemini-name N] [--local] [--push]
-  uninstall        remove the MCP entries, the agy hook and the push daemon
+  install [--only claude|codex|gemini] [--claude-name N] [--codex-name N] [--gemini-name N] [--no-push]
+                   add the server to each CLI, start the push daemon and add this command
+  uninstall        remove all of that
   push install     run the push daemon as a login service (launchd / systemd --user)
   push uninstall
   push run         run the push daemon in the foreground

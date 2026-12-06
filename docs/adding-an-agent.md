@@ -6,7 +6,7 @@ Any MCP client can already use agent-intercom: register `npx -y agent-intercom s
 
 Add an `install<Agent>(name)` function next to `installClaude`, `installCodex` and `installGemini`. Make sure it:
 
-- registers the MCP server under the name `agent-intercom` with `AGENT_NAME=<name>`, using `serverCommand()` so `--local` works
+- registers the MCP server under the name `agent-intercom` with `AGENT_NAME=<name>`, using `serverCommand()`
 - backs up any config file it edits, and edits only a block it can find again (see the `BEGIN`/`END` markers for Codex)
 - skips quietly when the CLI isn't installed (`has('<binary>')`)
 - has a matching removal step in `uninstall()`
