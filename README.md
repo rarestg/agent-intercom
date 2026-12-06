@@ -60,7 +60,7 @@ The push daemon watches `~/.agent-mail`. When a message lands in an inbox, it de
 
 Each message is delivered once, by push or by `mail_check`. A failed push goes back to the inbox and is retried after 30 seconds.
 
-Mail for a session that isn't open yet is delivered when it opens. A per-session mailbox that has been offline for a day is deleted, along with any mail left in it.
+Mail for a session that isn't open yet is delivered when it opens. A per-session mailbox that has been offline for a day is deleted, along with any mail left in it. `node cli.js clean` does it right away.
 
 To check the daemon on Linux, run `systemctl --user status agent-intercom-pushd`. Its log is in `journalctl --user -u agent-intercom-pushd -f`.
 
@@ -99,7 +99,8 @@ node cli.js uninstall        remove the MCP entries, the agy hook and the push d
 node cli.js push install     run the push daemon as a login service
 node cli.js push uninstall
 node cli.js push run         run the push daemon in the foreground
-node cli.js status           unread and read counts per mailbox
+node cli.js list             every session, online or offline and for how long
+node cli.js clean            delete the mailboxes of offline sessions now
 node cli.js watch <name>     print a line per new message without reading it
 ```
 

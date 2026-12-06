@@ -7,14 +7,22 @@ const path = require('node:path');
 
 const CLI = path.join(__dirname, '..', 'cli.js');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-cli-'));
-const run = (...args) => spawnSync('node', [CLI, ...args], { encoding: 'utf8', env: { ...process.env, AGENT_MAIL_DIR: dir }, timeout: 5000 });
+const run = (...args) => spawnSync('node', [CLI, ...args], { encoding: 'utf8', env: { ...process.env, AGENT_MAIL_DIR: dir, CLAUDE_CONFIG_DIR: dir }, timeout: 5000 });
 
-test('status lists mailboxes only, not helper folders like bin', () => {
-  fs.mkdirSync(path.join(dir, 'codex.4f2a', 'inbox'), { recursive: true });
+test('list shows mailboxes only, and clean deletes the offline sessions', () => {
+  for (const n of ['codex.4f2a', 'claude.open', 'codex', 'claude-gpu']) fs.mkdirSync(path.join(dir, n, 'inbox'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'claude.open', 'pids'));
+  fs.writeFileSync(path.join(dir, 'claude.open', 'pids', String(process.pid)), '');
+  fs.writeFileSync(path.join(dir, 'claude-gpu', 'remote'), '');
   fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
-  const out = run('status').stdout;
-  assert.match(out, /^codex\.4f2a: 0 unread, 0 read$/m);
-  assert.doesNotMatch(out, /^bin:/m);
+  const out = run('list').stdout;
+  assert.match(out, /^claude\.open +online, started/m);
+  assert.match(out, /^codex\.4f2a +offline for \d+m +0$/m);
+  assert.match(out, /^claude-gpu +on another machine/m);
+  assert.doesNotMatch(out, /^bin /m);
+  assert.match(run('clean').stdout, /^deleted codex\.4f2a, offline for \d+m$/m);
+  for (const n of ['claude.open', 'codex', 'claude-gpu']) assert.ok(fs.existsSync(path.join(dir, n)), `${n} kept`);
+  assert.ok(!fs.existsSync(path.join(dir, 'codex.4f2a')));
 });
 
 test('watch refuses a name that would leave the mailbox', () => {

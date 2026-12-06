@@ -226,36 +226,51 @@ function recoverClaims(name) {
   for (const f of files) try { fs.renameSync(path.join(inbox, f), path.join(inbox, f.slice(0, -'.pushing'.length))); } catch {}
 }
 
-// Per-session mailboxes (claude.<name>, codex.<id>, gemini.<id>) pile up as sessions close. Delete one, mail and all,
-// once it has been offline for a day by this daemon's hourly checks. Offline: no running server holds it, no live
-// Claude session has its name and, for a Codex thread, the daemon no longer has the thread loaded. The time a mailbox
-// was first seen offline is kept in its offline file, so a restart of this daemon doesn't start the day over.
-const PRUNE_AFTER_MS = 24 * 3600 * 1000;
-async function prune(now = Date.now()) {
+// Every mailbox with what list, clean and prune need to know. Live: a running server holds it, or a live Claude session
+// has its name, or, for a Codex thread, the daemon has the thread loaded, server or not, the same rule as mail_send.
+// Last active: when its inbox or pid files last changed. A server touches its pid file on every call.
+async function mailboxes() {
   const loaded = await loadedThreads();
   const claude = new Set(claudeSessions().map((s) => `claude.${s.name?.replace(/[^\w-]+/g, '-')}`));
+  const out = [];
   for (const n of fs.readdirSync(ROOT)) {
     const d = path.join(ROOT, n);
-    if (!/^(claude|codex|gemini)\.[\w.-]+$/.test(n) || !fs.existsSync(path.join(d, 'inbox')) || fs.existsSync(path.join(d, 'remote'))) continue;
+    if (!fs.existsSync(path.join(d, 'inbox'))) continue;
+    const read = (f) => { try { return fs.readFileSync(path.join(d, f), 'utf8'); } catch { return null; } };
     let pids = [];
     try { pids = fs.readdirSync(path.join(d, 'pids')); } catch {}
-    let thread = null;
-    try { thread = fs.readFileSync(path.join(d, 'thread'), 'utf8'); } catch {}
+    const thread = read('thread');
     const served = pids.some((p) => alive(Number(p)));
-    // The same rule as mail_send: a Codex thread is live while the daemon has it loaded, server or not.
-    const live = n.startsWith('codex.') && thread && loaded ? loaded.has(thread) : served || claude.has(n);
-    const mark = path.join(d, 'offline');
-    if (live) { fs.rmSync(mark, { force: true }); continue; }
-    // A session that came and went between checks, or mail that arrived since, starts the day over.
-    // A server touches its pid file on every call, so a session that came and went shows there.
     const files = ['inbox', 'pids', ...pids.map((p) => path.join('pids', p))];
-    const changed = Math.max(...files.map((f) => { try { return fs.statSync(path.join(d, f)).mtimeMs; } catch { return 0; } }));
+    out.push({
+      name: n,
+      dir: d,
+      perSession: /^(claude|codex|gemini)\.[\w.-]+$/.test(n),
+      remote: read('remote') !== null,
+      live: n.startsWith('codex.') && thread && loaded ? loaded.has(thread) : served || claude.has(n),
+      started: Number(read('alive')) || 0,
+      lastActive: Math.max(...files.map((f) => { try { return fs.statSync(path.join(d, f)).mtimeMs; } catch { return 0; } })),
+      unread: fs.readdirSync(path.join(d, 'inbox')).filter((f) => f.endsWith('.json')).length,
+    });
+  }
+  return out;
+}
+
+// Per-session mailboxes (claude.<name>, codex.<id>, gemini.<id>) pile up as sessions close. Delete one, mail and all,
+// once it has been offline for a day by this daemon's hourly checks. The time a mailbox was first seen offline is kept
+// in its offline file, so a restart of this daemon doesn't start the day over. Activity since then starts it over.
+const PRUNE_AFTER_MS = 24 * 3600 * 1000;
+async function prune(now = Date.now()) {
+  for (const m of await mailboxes()) {
+    if (!m.perSession || m.remote) continue;
+    const mark = path.join(m.dir, 'offline');
+    if (m.live) { fs.rmSync(mark, { force: true }); continue; }
     let since = NaN;
     try { since = Number(fs.readFileSync(mark, 'utf8')); } catch {}
-    if (!(since >= changed)) fs.writeFileSync(mark, String(since = Math.max(now, changed)));
+    if (!(since >= m.lastActive)) fs.writeFileSync(mark, String(since = Math.max(now, m.lastActive)));
     if (now - since < PRUNE_AFTER_MS) continue;
-    fs.rmSync(d, { recursive: true, force: true });
-    log(`deleted mailbox ${n}: offline for a day`);
+    fs.rmSync(m.dir, { recursive: true, force: true });
+    log(`deleted mailbox ${m.name}: offline for a day`);
   }
 }
 
@@ -297,4 +312,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { deliver, scan, render, main, recoverClaims, prune };
+module.exports = { deliver, scan, render, main, recoverClaims, prune, mailboxes };

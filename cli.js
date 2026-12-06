@@ -219,12 +219,31 @@ function uninstall() {
   pushUninstall();
 }
 
-function status() {
+const ago = (t) => {
+  const m = Math.round((Date.now() - t) / 60000);
+  return m < 60 ? `${m}m` : m < 48 * 60 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
+};
+
+// One line per mailbox: online or offline, for how long, and unread mail.
+async function list() {
   if (!fs.existsSync(ROOT)) return console.log(`no mailbox yet at ${ROOT}`);
-  for (const d of fs.readdirSync(ROOT, { withFileTypes: true }).filter((x) => x.isDirectory() && fs.existsSync(path.join(ROOT, x.name, 'inbox')))) {
-    const n = (s) => (fs.existsSync(path.join(ROOT, d.name, s)) ? fs.readdirSync(path.join(ROOT, d.name, s)).filter((f) => f.endsWith('.json')).length : 0);
-    console.log(`${d.name}: ${n('inbox')} unread, ${n('read')} read`);
+  const rows = (await require('./pushd.js').mailboxes()).sort((a, b) => b.live - a.live || a.name.localeCompare(b.name));
+  const state = (m) => (m.remote ? 'on another machine' : m.live ? `online, started ${m.started ? ago(m.started) : '?'} ago` : `offline for ${ago(m.lastActive)}`);
+  const w = Math.max(4, ...rows.map((m) => m.name.length));
+  const sw = Math.max(5, ...rows.map((m) => state(m).length));
+  console.log(`${'NAME'.padEnd(w)}  ${'STATE'.padEnd(sw)}  UNREAD`);
+  for (const m of rows) console.log(`${m.name.padEnd(w)}  ${state(m).padEnd(sw)}  ${m.unread}`);
+}
+
+// Deletes every offline per-session mailbox now, unread mail included, as prune does after a day. Keeps the plain
+// claude, codex and gemini mailboxes, custom names and bridged ones.
+async function clean() {
+  const gone = (await require('./pushd.js').mailboxes()).filter((m) => m.perSession && !m.remote && !m.live);
+  for (const m of gone) {
+    fs.rmSync(m.dir, { recursive: true, force: true });
+    console.log(`deleted ${m.name}, offline for ${ago(m.lastActive)}${m.unread ? `, ${m.unread} unread` : ''}`);
   }
+  if (!gone.length) console.log('no offline sessions');
 }
 
 // Prints one line per new message and does NOT consume it, so it is safe to run
@@ -269,8 +288,12 @@ switch (cmd) {
   case 'uninstall':
     uninstall();
     break;
+  case 'list':
   case 'status':
-    status();
+    list();
+    break;
+  case 'clean':
+    clean();
     break;
   case 'watch':
     if (!NAME.test(rest[0] || '')) { console.error('usage: agent-intercom watch <name>, a mailbox name as mail_peers lists it'); process.exit(1); }
@@ -284,7 +307,8 @@ switch (cmd) {
   push install     run the push daemon as a login service (launchd / systemd --user)
   push uninstall
   push run         run the push daemon in the foreground
-  status
+  list             every mailbox, online or offline and for how long, with unread counts
+  clean            delete the mailboxes of sessions that are offline now
   watch <name>     print a line per new message (for Claude Code's Monitor)
   serve            run the MCP server on stdio (what the clients launch)`);
 }
