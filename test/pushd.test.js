@@ -314,6 +314,7 @@ test('deletes per-session mailboxes once they have been offline for a day', asyn
   await prune(now - 30 * 3600 * 1000); // first seen offline 30 h ago...
   await prune(now); // ...but its inbox changed since, so the day starts over
   assert.ok(fs.existsSync(gone) && fs.existsSync(quiet), 'offline for less than a day since its last activity: kept');
+  assert.ok(fs.existsSync(path.join(gone, 'offline')), 'the start of the day is on disk, so a daemon restart keeps it');
   await prune(now + 25 * 3600 * 1000);
   s.close();
   assert.ok(!fs.existsSync(gone) && !fs.existsSync(quiet), 'offline for a day: deleted');

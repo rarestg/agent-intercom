@@ -228,10 +228,9 @@ function recoverClaims(name) {
 
 // Per-session mailboxes (claude.<name>, codex.<id>, gemini.<id>) pile up as sessions close. Delete one, mail and all,
 // once it has been offline for a day by this daemon's hourly checks. Offline: no running server holds it, no live
-// Claude session has its name and, for a Codex thread, the daemon no longer has the thread loaded. A restart of this
-// daemon starts the day over.
+// Claude session has its name and, for a Codex thread, the daemon no longer has the thread loaded. The time a mailbox
+// was first seen offline is kept in its offline file, so a restart of this daemon doesn't start the day over.
 const PRUNE_AFTER_MS = 24 * 3600 * 1000;
-const offlineSince = new Map();
 async function prune(now = Date.now()) {
   const loaded = await loadedThreads();
   const claude = new Set(claudeSessions().map((s) => `claude.${s.name?.replace(/[^\w-]+/g, '-')}`));
@@ -245,15 +244,17 @@ async function prune(now = Date.now()) {
     const served = pids.some((p) => alive(Number(p)));
     // The same rule as mail_send: a Codex thread is live while the daemon has it loaded, server or not.
     const live = n.startsWith('codex.') && thread && loaded ? loaded.has(thread) : served || claude.has(n);
-    if (live) { offlineSince.delete(n); continue; }
+    const mark = path.join(d, 'offline');
+    if (live) { fs.rmSync(mark, { force: true }); continue; }
     // A session that came and went between checks, or mail that arrived since, starts the day over.
     // A server touches its pid file on every call, so a session that came and went shows there.
     const files = ['inbox', 'pids', ...pids.map((p) => path.join('pids', p))];
     const changed = Math.max(...files.map((f) => { try { return fs.statSync(path.join(d, f)).mtimeMs; } catch { return 0; } }));
-    if (!offlineSince.has(n) || changed > offlineSince.get(n)) offlineSince.set(n, Math.max(now, changed));
-    if (now - offlineSince.get(n) < PRUNE_AFTER_MS) continue;
+    let since = NaN;
+    try { since = Number(fs.readFileSync(mark, 'utf8')); } catch {}
+    if (!(since >= changed)) fs.writeFileSync(mark, String(since = Math.max(now, changed)));
+    if (now - since < PRUNE_AFTER_MS) continue;
     fs.rmSync(d, { recursive: true, force: true });
-    offlineSince.delete(n);
     log(`deleted mailbox ${n}: offline for a day`);
   }
 }
