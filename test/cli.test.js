@@ -22,6 +22,7 @@ test('list shows mailboxes only, and clean deletes the offline sessions', () => 
   assert.match(out, /^claude\.open +online, started .* my-app$/m);
   assert.match(out, /^codex\.4f2a +offline for 1h +0$/m);
   assert.match(out, /^claude-gpu +on another machine/m);
+  assert.match(out, /^codex +offline for \d+m, kept/m);
   assert.doesNotMatch(out, /^bin /m);
   assert.match(run('clean').stdout, /^deleted codex\.4f2a, offline for 1h$/m);
   for (const n of ['claude.open', 'codex', 'claude-gpu']) assert.ok(fs.existsSync(path.join(dir, n)), `${n} kept`);

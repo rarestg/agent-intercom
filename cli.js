@@ -244,7 +244,8 @@ const ago = (t) => {
   return m < 60 ? `${m}m` : m < 48 * 60 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
 };
 
-// One line per mailbox: online or offline, for how long, and unread mail.
+// One line per mailbox: online or offline, for how long, and unread mail. Kept marks a mailbox clean never deletes:
+// a plain claude, codex or gemini one, or a custom name.
 async function list() {
   if (!fs.existsSync(ROOT)) return console.log(`no mailbox yet at ${ROOT}`);
   const rows = (await require('./pushd.js').mailboxes()).sort((a, b) => b.live - a.live || a.name.localeCompare(b.name));
@@ -252,7 +253,7 @@ async function list() {
   const ask = rows.filter((m) => m.live && m.thread && !m.cwd);
   const threads = ask.length ? await require('./codex-ws.js').interactiveThreads(ask.map((m) => m.thread)) : null;
   for (const m of ask) m.cwd = threads?.get(m.thread)?.cwd || null;
-  const state = (m) => (m.remote ? 'on another machine' : m.live ? `online, started ${m.started ? ago(m.started) : '?'} ago` : `offline for ${m.lastActive ? ago(m.lastActive) : '?'}`);
+  const state = (m) => (m.remote ? 'on another machine' : m.live ? `online, started ${m.started ? ago(m.started) : '?'} ago` : `offline for ${m.lastActive ? ago(m.lastActive) : '?'}${m.perSession ? '' : ', kept'}`);
   const w = Math.max(4, ...rows.map((m) => m.name.length));
   const sw = Math.max(5, ...rows.map((m) => state(m).length));
   console.log(`${'NAME'.padEnd(w)}  ${'STATE'.padEnd(sw)}  UNREAD  FOLDER`);
