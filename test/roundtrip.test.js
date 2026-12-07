@@ -298,7 +298,7 @@ function launcher(dir, name) {
   return f;
 }
 
-test('a Codex session started with --no-daemon takes mail, and peers and senders hear that push cannot reach it', async () => {
+test('a Codex session started with --no-daemon takes mail, and peers and senders hear that push cannot reach it', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
   // The daemon runs, but the --no-daemon thread is not on it.
   const daemonDir = path.join(dir, 'daemon');
@@ -310,6 +310,7 @@ test('a Codex session started with --no-daemon takes mail, and peers and senders
   const env = { CODEX_DAEMON_DIR: daemonDir };
   const codex = client('codex', dir, dir, env, [launcher(dir, 'codex'), '--no-daemon']);
   const claude = client('claude', dir, dir, env);
+  t.after(() => { codex.close(); claude.close(); daemon.close(); });
   await codex.init();
   await claude.init();
   const T = '01a24f46-543e-7cf0-8955-5ce0d2f16eca';
@@ -324,6 +325,9 @@ test('a Codex session started with --no-daemon takes mail, and peers and senders
   const pending = codex.call('mail_check', { wait_seconds: 2 }, { threadId: T });
   await codex.call('mail_peers', {}, { threadId: '01a24f46-0000-7cf0-8955-00000000beef' });
   await pending;
+  // A send from the old thread that is still waiting on the daemon when the TUI moves on doesn't take the mailbox back.
+  const B = '01a24f46-0000-7cf0-8955-00000000beef';
+  await Promise.all([codex.call('mail_send', { to: 'codex.beef', body: 'from 6eca' }, { threadId: T }), codex.call('mail_peers', {}, { threadId: B })]);
   const peers = (await claude.call('mail_peers')).content[0].text;
   assert.match(peers, /^codex\.beef - online, no live push/m);
   assert.match(peers, /^codex\.6eca - offline/m);
@@ -333,25 +337,21 @@ test('a Codex session started with --no-daemon takes mail, and peers and senders
   const cli = (cmd) => new Promise((r) => execFile('node', [path.join(__dirname, '..', 'cli.js'), cmd], { env: { ...process.env, ...env, AGENT_MAIL_DIR: dir } }, (e, out) => r(out)));
   assert.match(await cli('list'), /^codex\.beef\s+online with --no-daemon, so no push/m);
   await cli('clean');
-  assert.strictEqual(fs.readdirSync(path.join(dir, 'codex.beef', 'inbox')).filter((f) => f.endsWith('.json')).length, 1);
-  codex.close();
-  claude.close();
-  daemon.close();
+  assert.strictEqual(fs.readdirSync(path.join(dir, 'codex.beef', 'inbox')).filter((f) => f.endsWith('.json')).length, 2, 'the mail from 6eca and this one');
 });
 
-test('with no Codex daemon at all, a --no-daemon session still says push cannot reach it', async () => {
+test('with no Codex daemon at all, a --no-daemon session still says push cannot reach it', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
   const codex = client('codex', dir, dir, {}, [launcher(dir, 'codex'), '--no-daemon']);
   const claude = client('claude', dir);
+  t.after(() => { codex.close(); claude.close(); });
   await codex.init();
   await claude.init();
   await codex.call('mail_peers', {}, { threadId: '01a24f46-543e-7cf0-8955-5ce0d2f16eca' });
   assert.match((await claude.call('mail_peers')).content[0].text, /^codex\.6eca - online, no live push: it runs with --no-daemon/m);
-  codex.close();
-  claude.close();
 });
 
-test('--no-daemon in the arguments of a program that is not codex does not count', async () => {
+test('--no-daemon in the arguments of a program that is not codex does not count', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
   const daemonDir = path.join(dir, 'daemon');
   fs.mkdirSync(daemonDir);
@@ -363,14 +363,12 @@ test('--no-daemon in the arguments of a program that is not codex does not count
   // A shell running a command that mentions the flag, like the one that runs these tests.
   const codex = client('codex', dir, dir, env, [launcher(dir, 'wrapper'), '--no-daemon']);
   const claude = client('claude', dir, dir, env);
+  t.after(() => { codex.close(); claude.close(); daemon.close(); });
   await codex.init();
   await claude.init();
   await codex.call('mail_peers', {}, { threadId: '01a24f46-543e-7cf0-8955-5ce0d2f16eca' });
   assert.match((await claude.call('mail_peers')).content[0].text, /^codex\.6eca - offline/m);
   assert.match((await claude.call('mail_send', { to: 'codex.6eca', body: 'x' })).content[0].text, /not online/);
-  codex.close();
-  claude.close();
-  daemon.close();
 });
 
 test('each agy conversation gets its own mailbox from its registered conversation id', async () => {

@@ -335,6 +335,8 @@ const TOOLS = [
 ];
 
 async function send({ to, body, reply_to }, meta) {
+  // Before any await: a --no-daemon TUI may move to another thread meanwhile, and a late me() would take its mailbox back.
+  const from = me(meta);
   to = String(to || '');
   if (!to || !body) throw new Error('to and body are required');
   if (!NAME.test(to)) throw new Error(`invalid recipient "${to}": use letters, digits, _ and -, with optional .session suffixes`);
@@ -345,7 +347,7 @@ async function send({ to, body, reply_to }, meta) {
   if (!live && !gap) throw new Error(`"${to}" is not online, so the message was not sent. Call mail_peers to see who is.`);
   ensure(dir(to, 'inbox'));
   const id = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
-  const msg = { id, from: me(meta), to, body, reply_to: reply_to || null, sent: new Date().toISOString() };
+  const msg = { id, from, to, body, reply_to: reply_to || null, sent: new Date().toISOString() };
   const tmp = path.join(dir(to, 'inbox'), `.${id}.tmp`);
   fs.writeFileSync(tmp, JSON.stringify(msg));
   fs.renameSync(tmp, path.join(dir(to, 'inbox'), `${id}.json`)); // atomic: reader never sees half a file
