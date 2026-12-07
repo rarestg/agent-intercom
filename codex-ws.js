@@ -168,4 +168,15 @@ async function interactiveThreads(ids, timeoutMs = 3000) {
   return out;
 }
 
-module.exports = { connect, daemonSock, daemonSocks, session, loadedThreads, interactive, interactiveThreads };
+// A Codex TUI started with --no-daemon, which Orca's codex wrapper adds, runs its own server, and its thread is never
+// on the daemon, so push can't reach it. Such a server marks its pid file in the mailbox "no-daemon".
+function noDaemonMailbox(dir) {
+  let pids = [];
+  try { pids = fs.readdirSync(path.join(dir, 'pids')); } catch {}
+  return pids.some((p) => {
+    if (!/^\d+$/.test(p)) return false; // a pid file being replaced
+    try { process.kill(Number(p), 0); return fs.readFileSync(path.join(dir, 'pids', p), 'utf8') === 'no-daemon'; } catch { return false; }
+  });
+}
+
+module.exports = { connect, daemonSock, daemonSocks, session, loadedThreads, interactive, interactiveThreads, noDaemonMailbox };

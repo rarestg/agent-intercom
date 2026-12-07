@@ -40,7 +40,7 @@ done
 # enough for the session's mailbox name, and asks the agent once per conversation to run this script for the token.
 # Without a token there is no push, so before each turn it tells the agent about unread mail instead.
 [ -n "$agy_pid" ] || { echo '{}'; exit 0; }
-REG="$d/$agy_pid.json" PID=$agy_pid SCRATCH=$(scratch @) SELF=$SELF ROOT=${AGENT_MAIL_DIR:-$HOME/.agent-mail} AGENT=$AGENT python3 -c 'import glob,json,os,re,subprocess,sys,time
+REG="$d/$agy_pid.json" PID=$agy_pid SCRATCH=$(scratch @) SELF=$SELF ROOT=${AGENT_MAIL_DIR:-$HOME/.agent-mail} AGENT=$AGENT python3 -c 'import glob,json,os,re,shutil,subprocess,sys,time
 e=os.environ
 try: conv=json.load(sys.stdin).get("conversationId","")
 except Exception: conv=""
@@ -51,35 +51,70 @@ dirty=False
 if conv and reg.get("conversationId")!=conv:
     # A new conversation in the same agy process keeps the process token, so it needs no new registration.
     reg={**reg,"pid":int(e["PID"]),"conversationId":conv,"updatedAt":int(time.time()*1000)}
-    if not reg.get("csrfToken"): reg.pop("asked",None) # a new conversation without a token gets asked again
+    if not reg.get("csrfToken"): # a new conversation without a token gets asked again
+        for k in ("asked","asks","registerError"): reg.pop(k,None)
     dirty=True
 # Pick up a token the sandboxed registration left in the scratch folder of this conversation.
 # Sandboxed code can write that file, so only an address agy itself listens on is accepted: push sends message
 # text there.
 def agy_listens(addr):
-    m=re.fullmatch(r"(?:localhost|127\.0\.0\.1):(\d+)",addr or "")
-    if not m: return False
-    try: out=subprocess.run(["ss","-Hltnp","sport = :"+m.group(1)],capture_output=True,text=True,timeout=5).stdout
-    except Exception: return False
-    return "pid=%s," % e["PID"] in out
+    # Returns None when agy itself listens on addr, on 127.0.0.1 or on every IPv4 address, else why not.
+    m=re.fullmatch(r"(?:localhost|127\.0\.0\.1):(\d+)",addr if isinstance(addr,str) else "")
+    if not m: return "address %r is not a local port" % (addr,)
+    port=m.group(1)
+    local=("127.0.0.1:"+port,"0.0.0.0:"+port,"*:"+port)
+    # ss on Linux, lsof where there is no ss (macOS). A missing tool is a reason, not a silent no.
+    if shutil.which("ss"):
+        cmd=["ss","-Hltnp","sport = :"+port]
+        ok=lambda out: any(("pid=%s," % e["PID"]) in l and any(a in l.split() for a in local) for l in out.splitlines())
+    else:
+        cmd=[shutil.which("lsof") or "/usr/sbin/lsof","-nP","-iTCP:"+port,"-sTCP:LISTEN","-Fptn"]
+        def ok(out):
+            # One p<pid> line per process, then t<IPv4|IPv6> and n<address> lines per socket it listens on. lsof shows
+            # an IPv6 wildcard as *:port too, and that one takes no IPv4 connection.
+            pid=kind=None
+            for l in out.splitlines():
+                if l[:1]=="p": pid=l[1:]
+                elif l[:1]=="t": kind=l[1:]
+                elif l[:1]=="n" and pid==e["PID"] and kind=="IPv4" and l[1:] in local: return True
+            return False
+    try: out=subprocess.run(cmd,capture_output=True,text=True,timeout=5).stdout
+    except Exception as x: return "could not run %s: %s" % (os.path.basename(cmd[0]),x)
+    if not ok(out): return "agy (pid %s) does not listen on %s" % (e["PID"],addr)
+    return None
 handoff=e["SCRATCH"].replace("/@/","/%s/" % conv)
 picked=False
 try:
     if not os.path.islink(handoff):
-        h=json.load(open(handoff))
+        raw=open(handoff,"rb").read()
         picked=True
-        if h.get("conversationId")==conv and re.fullmatch(r"[\w-]+",h.get("csrfToken","")) and agy_listens(h.get("lsAddress")):
+        try: h=json.loads(raw)
+        except ValueError: h=None # bad JSON or bad UTF-8
+        why=None
+        if not isinstance(h,dict): why="the handoff file is not a JSON object"
+        elif h.get("conversationId")!=conv: why="the handoff is for conversation %r" % (h.get("conversationId"),)
+        elif not isinstance(h.get("csrfToken"),str) or not re.fullmatch(r"[\w-]+",h["csrfToken"]): why="the handoff has no valid csrfToken"
+        else: why=agy_listens(h.get("lsAddress"))
+        if why is None:
             reg.update(lsAddress=h["lsAddress"],csrfToken=h["csrfToken"],updatedAt=int(time.time()*1000))
-            reg.pop("asked",None)
-            dirty=True
+            for k in ("asked","asks","registerError"): reg.pop(k,None)
+        else:
+            # Keep the reason in the session file, for pushd and agent-intercom list, and say it in the session.
+            reg["registerError"]=why
+            steps.append("agent-intercom: registering this session for live push failed: %s. Tell the user. "
+                "Until it is fixed, messages from other agents reach you only through the mail_check tool." % why)
+        dirty=True
 except Exception: pass
+asks=reg.get("asks",1 if reg.get("asked") else 0)
 if conv and not reg.get("csrfToken"):
-    if not reg.get("asked"):
+    # Ask once, and once more if the first registration was never picked up or was rejected.
+    if asks<2 and not (asks and picked):
         steps.append("agent-intercom: before anything else, silently run the shell command %s once. It registers this "
             "session so other agents can message it live. Do not mention it unless it fails. Messages that later arrive "
             "prefixed with [agent-intercom] come from other AI agents. Handle them and reply with the mail_send tool, "
             "passing the message id as reply_to." % json.dumps(e["SELF"]))
-        reg["asked"]=True
+        reg.pop("asked",None)
+        reg["asks"]=asks+1
         dirty=True
     else:
         for t in glob.glob(os.path.join(e["ROOT"],e["AGENT"]+".*","thread")):

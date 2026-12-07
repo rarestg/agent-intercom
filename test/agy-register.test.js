@@ -34,12 +34,14 @@ const q = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
 const hook = async (conversationId) => JSON.parse(await sh(`printf '%s' ${q(JSON.stringify({ conversationId }))} | ${q(SCRIPT)}`));
 const reg = () => JSON.parse(fs.readFileSync(path.join(MAIL, 'gemini', 'sessions', `${agy.pid}.json`), 'utf8'));
 
-test('a sandboxed session is asked to register once, gets its name anyway, and hears about unread mail', async () => {
+test('a sandboxed session is asked to register twice at most, gets its name anyway, and hears about unread mail', async () => {
   const asked = await hook('conv-0000-b48c');
   assert.match(asked.injectSteps[0].systemMessage.systemMessage, /silently run the shell command/);
   assert.strictEqual(reg().conversationId, 'conv-0000-b48c', 'recorded by the hook, so the server can name the mailbox');
 
-  assert.deepStrictEqual(await hook('conv-0000-b48c'), {}, 'not asked again on the next turn');
+  // The first ask left no token, so it asks once more, and then stops.
+  assert.match((await hook('conv-0000-b48c')).injectSteps[0].systemMessage.systemMessage, /silently run/);
+  assert.deepStrictEqual(await hook('conv-0000-b48c'), {}, 'not asked a third time');
 
   // Registration never ran, so there is no push: the hook says when mail is waiting.
   const box = path.join(MAIL, 'gemini.b48c');
@@ -58,16 +60,27 @@ const handoff = (conv) => path.join(tmp, '.gemini', 'antigravity-cli', 'brain', 
 
 test('the hook moves a token from the scratch folder into the session, and a new conversation keeps it', async () => {
   await hook('conv-1');
-  // Sandboxed code could point push at some other port: an address agy doesn't listen on is dropped.
+  // Sandboxed code could point push at some other port: an address agy doesn't listen on is dropped, and the session
+  // and the session file say why.
   await register('conv-1', 'localhost:1');
-  await hook('conv-1');
+  const rejected = (await hook('conv-1')).injectSteps.map((s) => s.systemMessage.systemMessage);
+  assert.strictEqual(rejected.length, 1, 'no second ask in the same step as the failure');
+  assert.match(rejected[0], /live push failed: agy \(pid \d+\) does not listen on localhost:1/);
   assert.strictEqual(reg().csrfToken, undefined);
+  assert.match(reg().registerError, /does not listen on localhost:1/);
+  assert.ok(!fs.existsSync(handoff('conv-1')), 'a rejected handoff is not tried again');
+  assert.match((await hook('conv-1')).injectSteps[0].systemMessage.systemMessage, /silently run/, 'asked once more after a failure');
+  // A malformed handoff is rejected out loud too.
+  fs.writeFileSync(handoff('conv-1'), JSON.stringify({ conversationId: 'conv-1', lsAddress: 'localhost:1', csrfToken: null }));
+  assert.match((await hook('conv-1')).injectSteps[0].systemMessage.systemMessage, /live push failed: the handoff has no valid csrfToken/);
+  assert.ok(!fs.existsSync(handoff('conv-1')));
   const addr = `127.0.0.1:${await port}`;
   assert.match(await register('conv-1', addr), /registered agy conversation conv-1/);
   assert.ok(fs.existsSync(handoff('conv-1')));
   assert.deepStrictEqual(await hook('conv-1'), {});
   assert.strictEqual(reg().csrfToken, 'tok');
   assert.strictEqual(reg().lsAddress, addr);
+  assert.strictEqual(reg().registerError, undefined, 'a good registration clears the old failure');
   assert.ok(!fs.existsSync(handoff('conv-1')), 'the handoff file is removed once picked up');
   assert.deepStrictEqual(await hook('conv-2'), {}, 'same agy process, new conversation: no new registration');
   assert.strictEqual(reg().conversationId, 'conv-2');

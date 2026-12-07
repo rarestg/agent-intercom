@@ -15,7 +15,7 @@ const net = require('net');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
-const { loadedThreads, interactive } = require('./codex-ws.js');
+const { loadedThreads, interactive, noDaemonMailbox } = require('./codex-ws.js');
 
 const ROOT = process.env.AGENT_MAIL_DIR || path.join(os.homedir(), '.agent-mail');
 const CLAUDE_SESSIONS = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'sessions');
@@ -79,11 +79,11 @@ async function codexActiveTurn(s, threadId) {
   return (turns || []).find((x) => x.status === 'inProgress')?.id || null;
 }
 
-// Returns a target with push()/close(), or null when no loaded thread matches.
+// Returns a target with push()/close(), or why there is none.
 async function codexTarget(want) {
   const { session } = require('./codex-ws.js');
   let s;
-  try { s = await session(); } catch { return null; } // no codex daemon running: nobody to push to
+  try { s = await session(); } catch { return 'no Codex app-server daemon is running'; } // nobody to push to
   try {
     const loaded = (await s.call('thread/loaded/list', {})).result?.data || [];
     const threads = [];
@@ -95,7 +95,8 @@ async function codexTarget(want) {
       if (interactive(t)) threads.push({ ...t, t: t.updatedAt || 0 });
     }
     const th = pick(threads, want, (t, w) => t.id.startsWith(w) || t.id.endsWith(w)); // codex.<id start> or codex.<id end>
-    if (!th) { s.close(); return null; }
+    // A thread of a session started with --no-daemon (Orca's codex wrapper adds it) is never on the daemon.
+    if (!th) { s.close(); return `Codex thread ${want || '(any)'} is not loaded in the app-server daemon: its session is closed or runs with --no-daemon`; }
     return {
       close: s.close,
       async push(m) {
@@ -118,6 +119,7 @@ async function codexTarget(want) {
 }
 
 // ---- Antigravity (agy): agentapi send-message ----
+// Every live agy session the hook recorded, with or without a token.
 function agySessions() {
   const d = path.join(ROOT, 'gemini', 'sessions');
   let files = [];
@@ -125,8 +127,7 @@ function agySessions() {
   return files.filter((f) => f.endsWith('.json')).map((f) => {
     const r = readJson(path.join(d, f));
     if (r && !alive(r.pid)) { try { fs.unlinkSync(path.join(d, f)); } catch {} return null; }
-    // A session the hook recorded but that never ran the registration has no token, so it can't take a push yet.
-    return r?.csrfToken && { ...r, t: r.updatedAt || 0 };
+    return r?.conversationId && { ...r, t: r.updatedAt || 0 };
   }).filter(Boolean);
 }
 
@@ -145,19 +146,27 @@ function agyPush(sess, m) {
   });
 }
 
+// Returns a target with push(), or a string saying why the mailbox has no live session.
 async function target(kind, want) {
   if (kind === 'claude') {
     // A session named exactly so wins over one whose id merely starts with the same characters.
     const all = claudeSessions();
     const s = pick(all, want, (x, w) => x.name === w || x.name?.replace(/[^\w-]+/g, '-') === w) || pick(all, want, (x, w) => x.sessionId?.startsWith(w));
-    return s && { push: (m) => claudePush(s, m) };
+    return s ? { push: (m) => claudePush(s, m) } : `no live Claude session named ${want || '(any)'}`;
   }
   if (kind === 'codex') return codexTarget(want);
   if (kind === 'gemini') {
-    const s = pick(agySessions(), want, (x, w) => x.conversationId.startsWith(w) || x.conversationId.endsWith(w));
-    return s && { push: (m) => agyPush(s, m) };
+    const match = (x, w) => x.conversationId.startsWith(w) || x.conversationId.endsWith(w);
+    const all = agySessions();
+    const s = pick(all.filter((x) => x.csrfToken), want, match);
+    if (s) return { push: (m) => agyPush(s, m) };
+    // A session the hook recorded but that never ran the registration has no token, so it can't take a push yet.
+    const bare = pick(all, want, match);
+    if (!bare) return `no live agy process is on conversation ${want || '(any)'}`;
+    return `agy conversation ${bare.conversationId} (pid ${bare.pid}) has no push token: ` +
+      (bare.registerError ? `its registration was rejected: ${bare.registerError}` : 'agy-register.sh has not run in it');
   }
-  return null;
+  return `no push for ${kind} mailboxes`;
 }
 
 // Push one inbox file. Returns false when the mailbox has no live session. Throws on a failed push, after putting
@@ -171,8 +180,9 @@ async function deliver(name, file) {
   const m = readJson(file);
   if (!m) return;
   const t = await target(kind, want);
-  if (!t) {
-    if (!waiting.has(file)) log(`${m.id} -> ${name}: no live session, left in inbox`);
+  if (typeof t === 'string') {
+    const why = kind === 'codex' && noDaemonMailbox(path.join(ROOT, name)) ? `Codex thread ${want} runs with --no-daemon, so it is not on the app-server daemon` : t;
+    if (!waiting.has(file)) log(`${m.id} -> ${name}: no live session (${why}), left in inbox`);
     waiting.add(file); // log once; the sweep keeps retrying quietly until a session opens
     return false;
   }
@@ -248,6 +258,7 @@ async function mailboxes() {
     try { pids = fs.readdirSync(path.join(d, 'pids')); } catch {}
     const thread = read('thread');
     const served = pids.some((p) => alive(Number(p)));
+    const noDaemon = n.startsWith('codex.') && noDaemonMailbox(d);
     const files = ['inbox', 'pids', ...pids.map((p) => path.join('pids', p))];
     out.push({
       name: n,
@@ -258,7 +269,9 @@ async function mailboxes() {
       // A Codex thread whose daemon didn't answer can't be judged, so cleanup waits for an answer.
       known: !(n.startsWith('codex.') && thread && !loaded),
       remote: read('remote') !== null,
-      live: n.startsWith('codex.') && thread && loaded ? loaded.has(thread) : served || claude.has(n),
+      // A --no-daemon Codex session is never on the daemon but takes mail_send, so it is live and cleanup keeps it.
+      live: (n.startsWith('codex.') && thread && loaded ? loaded.has(thread) : served || claude.has(n)) || noDaemon,
+      noDaemon,
       started: Number(read('alive')) || 0,
       lastActive: Math.max(...files.map((f) => { try { return fs.statSync(path.join(d, f)).mtimeMs; } catch { return 0; } })),
       thread,
@@ -271,7 +284,7 @@ async function mailboxes() {
   }
   // A live Claude session that hasn't made a mail call has no mailbox yet, but push reaches it.
   for (const [n, [s, ...more]] of claude) {
-    if (s.name && !out.some((m) => m.name === n)) out.push({ name: n, dir: null, perSession: true, remote: false, live: true, started: s.startedAt || 0, lastActive: 0, thread: null, known: true, cwd: s.cwd || null, sessions: more.length + 1, status: s.status || null, unread: 0 });
+    if (s.name && !out.some((m) => m.name === n)) out.push({ name: n, dir: null, perSession: true, remote: false, live: true, noDaemon: false, started: s.startedAt || 0, lastActive: 0, thread: null, known: true, cwd: s.cwd || null, sessions: more.length + 1, status: s.status || null, unread: 0 });
   }
   return out;
 }

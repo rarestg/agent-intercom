@@ -282,14 +282,14 @@ async function list() {
   if (!fs.existsSync(ROOT)) return console.log(`no mailbox yet at ${ROOT}`);
   const rows = (await require('./pushd.js').mailboxes()).sort((a, b) => b.live - a.live || a.name.localeCompare(b.name));
   // The Codex daemon knows each live thread's folder and whether a turn is running.
-  const ask = rows.filter((m) => m.live && m.thread && m.name.startsWith('codex.'));
+  const ask = rows.filter((m) => m.live && !m.noDaemon && m.thread && m.name.startsWith('codex.')); // the daemon never has a --no-daemon thread
   const threads = ask.length ? await require('./codex-ws.js').interactiveThreads(ask.map((m) => m.thread)) : null;
   for (const m of ask) {
     const t = threads?.get(m.thread);
     m.cwd ||= t?.cwd || null;
     m.status = t?.status?.type || null;
   }
-  const state = (m) => (m.remote ? 'on another machine' : m.sessions > 1 ? `online, ${m.sessions} sessions share this name` : m.live ? `${activity(m.status)}, started ${m.started ? ago(m.started) : '?'} ago` : `offline for ${m.lastActive ? ago(m.lastActive) : '?'}${m.perSession ? '' : ', kept'}`);
+  const state = (m) => (m.remote ? 'on another machine' : m.sessions > 1 ? `online, ${m.sessions} sessions share this name` : m.noDaemon ? `online with --no-daemon, so no push, started ${m.started ? ago(m.started) : '?'} ago` : m.live ? `${activity(m.status)}, started ${m.started ? ago(m.started) : '?'} ago` : `offline for ${m.lastActive ? ago(m.lastActive) : '?'}${m.perSession ? '' : ', kept'}`);
   const w = Math.max(4, ...rows.map((m) => m.name.length));
   const sw = Math.max(5, ...rows.map((m) => state(m).length));
   console.log(`${'NAME'.padEnd(w)}  ${'STATE'.padEnd(sw)}  UNREAD  FOLDER`);
