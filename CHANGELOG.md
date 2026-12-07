@@ -4,6 +4,15 @@ All notable changes to this project. Versions follow [semver](https://semver.org
 
 ## [Unreleased]
 
+### Fixed
+- Antigravity push works on macOS. `agy-register.sh` checked the session's language-server address with `ss`, which macOS doesn't have, and the failed check silently dropped the token while the script reported success. It now uses `lsof` where `ss` is missing.
+- A rejected agy registration is no longer silent: the hook tells the session why, keeps the reason in the session file as `registerError`, and asks the agent to register once more. A session that never registered is also asked a second time.
+
+### Changed
+- The push daemon's "no live session" log line says why, for example an agy conversation without a push token or a Codex thread that isn't on the daemon.
+- A Codex session started with `--no-daemon`, which Orca's codex wrapper adds, now takes `mail_send` instead of refusing it. The sender is told it arrives only through `mail_check`, `mail_peers` shows "no live push" with the reason, and `agent-intercom list` shows it as online with `--no-daemon`. Cleanup keeps its mailbox. The README says how to launch Codex in Orca so push reaches it.
+- `mail_peers` and `mail_send` also say when an agy conversation is open but not registered for push.
+
 ## [0.2.6] - 2026-11-23
 
 ### Fixed

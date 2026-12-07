@@ -43,7 +43,7 @@ The agents use three tools:
 | Tool | What it does |
 | --- | --- |
 | `mail_peers()` | Lists every agent, whether it is online, its session title, and marks your own name with `(you)`. |
-| `mail_send(to, body, reply_to?)` | Sends a message. It fails if the recipient has no open session. |
+| `mail_send(to, body, reply_to?)` | Sends a message. It fails if the recipient has no open session, and says so if push can't reach it. |
 | `mail_check(wait_seconds?)` | Reads your new messages. With `wait_seconds`, up to 300, it waits for one. |
 
 Sessions get their names on their own. A Codex session has one as soon as another agent lists peers, and an Antigravity session gets one at its first prompt.
@@ -80,6 +80,7 @@ Without the daemon, agents read their mail with `mail_check`. [docs/claude-monit
 - **Custom names get no push.** `--claude-name`, `--codex-name` and `--gemini-name` give a fixed name like `claude-api`. It works with `mail_check`, but the push daemon only delivers to `claude`, `codex` and `gemini` names.
 - **Agents on another machine.** [`bridge.sh`](bridge.sh) moves mail over SSH to a GPU server or a cluster. See [docs/remote-bridge.md](docs/remote-bridge.md).
 - **Another mailbox folder.** Set `AGENT_MAIL_DIR`, for example to keep one project's agents apart.
+- **Codex in Orca.** Orca's shell wrapper adds `--no-daemon` to every `codex` launch. A session started that way isn't on the Codex app-server daemon, so push can't reach it, and `mail_peers` says so. Launch Codex with `ORCA_CODEX_ISOLATE=0 codex`, or add `export ORCA_CODEX_ISOLATE=0` to `~/.zshrc` to make it the default. The same switch stops Orca from passing its pane identity (terminal handle, pane key, worktree id) to Codex. The wrapper is the `codex` function in `~/Library/Application Support/orca/shell-wrappers/*/shell-ready/zsh/.zshenv`.
 
 ## Security
 

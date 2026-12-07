@@ -6,7 +6,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
-const { loadedThreads, interactiveThreads } = require('./codex-ws.js');
+const { loadedThreads, interactiveThreads, noDaemonMailbox } = require('./codex-ws.js');
 
 const ROOT = process.env.AGENT_MAIL_DIR || path.join(os.homedir(), '.agent-mail');
 // Names become directory names under ROOT: dot-separated segments of [A-Za-z0-9_-], so "." and ".." can't escape it.
@@ -38,6 +38,26 @@ function agentAncestors() {
   }
   return ancestors;
 }
+// A Codex TUI started with --no-daemon runs this server itself, so the flag is in the arguments of the nearest codex
+// ancestor. Under the daemon, that ancestor is the daemon's `codex app-server` instead. Only that one process counts:
+// a shell further up can mention the flag anywhere in its command text. A codex launched through node or a shebang
+// has codex as its second word.
+let noDaemon = null;
+function codexNoDaemon() {
+  if (noDaemon !== null) return noDaemon;
+  noDaemon = false;
+  for (const pid of agentAncestors()) {
+    let words = [];
+    try { words = execFileSync('ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8' }).trim().split(/\s+/); } catch { continue; }
+    const at = words.slice(0, 2).findIndex((w) => /^codex(-[\w.-]+)?$/.test(path.basename(w)));
+    if (at < 0) continue;
+    const rest = words.slice(at + 1);
+    const end = rest.indexOf('--'); // the words after it are a prompt
+    noDaemon = (end < 0 ? rest : rest.slice(0, end)).includes('--no-daemon');
+    break;
+  }
+  return noDaemon;
+}
 // Codex runs one server for all its threads and names the calling thread in each tool call's _meta.threadId, so a
 // Codex mailbox is codex.<last 4 characters of the thread id>, or 8 if another thread already has those 4.
 // agy runs one server per session, and agy-register.sh records the session's conversation id in
@@ -65,7 +85,10 @@ function register(name, thread, cwd) {
   ensure(dir(name, 'read'));
   ensure(dir(name, 'pids'));
   if (!seen.has(name)) fs.writeFileSync(path.join(ROOT, name, 'alive'), String(Date.now()));
-  fs.writeFileSync(path.join(ROOT, name, 'pids', String(process.pid)), '');
+  // Replaced whole, so a sender never reads a no-daemon marker while it is being rewritten.
+  const pidFile = path.join(ROOT, name, 'pids', String(process.pid));
+  fs.writeFileSync(`${pidFile}.tmp`, BASE === 'codex' && codexNoDaemon() ? 'no-daemon' : '');
+  fs.renameSync(`${pidFile}.tmp`, pidFile);
   publishThread(name, thread);
   if (cwd) publishCwd(name, cwd);
   seen.add(name);
@@ -105,9 +128,16 @@ const agyFile = (pid) => path.join(ROOT, BASE, 'sessions', `${pid}.json`);
 let agyName = null;
 let agyConv = null;
 let claudeName = null;
-function me(meta) {
+let codexName = null;
+// polling: a mail_check wait asking again, which is no sign of the TUI's current thread.
+function me(meta, polling = false) {
   if (BASE === 'codex' && /^[\w-]+$/.test(meta?.threadId || '')) {
     const name = shortName('codex', meta.threadId);
+    // A --no-daemon server belongs to one TUI, which runs one thread at a time: once it moves to another thread, the
+    // old mailbox is no longer open. A daemon server serves many threads at once and keeps them all.
+    if (!polling && codexNoDaemon() && codexName && codexName !== name) { fs.rmSync(path.join(ROOT, codexName, 'pids', String(process.pid)), { force: true }); seen.delete(codexName); }
+    if (!polling) codexName = name;
+    if (polling && codexNoDaemon() && codexName !== name) return name; // the TUI has moved on: don't reopen this one
     register(name, meta.threadId);
     // One Codex server serves threads from many folders, so the thread's own folder comes from the daemon, once.
     if (!fs.existsSync(path.join(ROOT, name, 'cwd'))) {
@@ -203,17 +233,36 @@ function claudeSessionLive(name) { return liveClaude().has(name); }
 // is online while its server runs and the daemon has the thread loaded (loadedThreads, null when unknown).
 // An agy conversation mailbox is online while its server runs and a live agy process is registered with that
 // conversation, so one whose agy process moved on to another conversation shows offline.
-function agyLive(base, conv) {
+// Returns the live agy session record for the conversation, or null.
+function agySession(base, conv) {
   let files = [];
   try { files = fs.readdirSync(path.join(ROOT, base, 'sessions')).filter((f) => /^\d+\.json$/.test(f)); } catch {}
-  return files.some((f) => {
+  for (const f of files) {
     try {
       const r = JSON.parse(fs.readFileSync(path.join(ROOT, base, 'sessions', f), 'utf8'));
-      if (r.conversationId !== conv) return false;
+      if (r.conversationId !== conv) continue;
       process.kill(r.pid, 0);
-      return true;
-    } catch { return false; }
-  });
+      return r;
+    } catch {}
+  }
+  return null;
+}
+const agyLive = (base, conv) => !!agySession(base, conv);
+// Why a mailbox can't take live push although it can get mail, or null: a Codex thread started with --no-daemon,
+// which Orca's codex wrapper adds, so it is never on the daemon, or an agy conversation that never registered its
+// push token.
+async function pushGap(name, loaded) {
+  let thread = null;
+  try { thread = fs.readFileSync(path.join(ROOT, name, 'thread'), 'utf8'); } catch {}
+  if (!thread || !running(name)) return null;
+  if (name.startsWith('codex.')) {
+    if (!noDaemonMailbox(path.join(ROOT, name))) return null;
+    // Also when no daemon runs at all: push goes only through the daemon.
+    const threads = loaded === undefined ? await loadedThreads() : loaded;
+    return threads?.has(thread) ? null : 'it runs with --no-daemon, so its thread is not on the Codex app-server daemon';
+  }
+  const r = agySession(name.split('.')[0], thread);
+  return r && !r.csrfToken ? `it has not registered for live push${r.registerError ? ` (${r.registerError})` : ''}` : null;
 }
 async function online(name, loaded) {
   let thread = null;
@@ -241,6 +290,7 @@ const TOOLS = [
       `Deliver a text message from you to another coding agent's inbox, for example to hand off a task, ask a question or report a result. ` +
       'Call mail_peers first if you are unsure of the recipient name. To answer a message you received from mail_check, pass its id as reply_to. ' +
       'Each call writes one new message and never edits or removes existing mail. Sending fails if the recipient is not online, meaning it has no open session. ' +
+      'If the recipient is open but live push cannot reach it, the message is queued and the result says it arrives only when the recipient calls mail_check. ' +
       'Returns "sent <id> to <name>"; keep the id if you expect a reply that references it.',
     inputSchema: {
       type: 'object',
@@ -278,7 +328,7 @@ const TOOLS = [
     description:
       'List every agent name that has a mailbox here, so you know valid recipients for mail_send. ' +
       'Read-only: it changes nothing. ' +
-      'Returns one line per agent: "<name> - online|offline, last started <ISO time>". Only online agents can receive mail_send. Your own name is marked "(you)".',
+      'Returns one line per agent: "<name> - online|offline, last started <ISO time>", with a note when an agent is open but live push cannot reach it. Only online agents can receive mail_send. Your own name is marked "(you)".',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { title: 'List agents on the mailbox', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
@@ -289,14 +339,18 @@ async function send({ to, body, reply_to }, meta) {
   if (!to || !body) throw new Error('to and body are required');
   if (!NAME.test(to)) throw new Error(`invalid recipient "${to}": use letters, digits, _ and -, with optional .session suffixes`);
   if (to.startsWith('codex.') && !fs.existsSync(path.join(ROOT, to))) await adoptCodexThreads(await loadedThreads());
-  if (!(await online(to))) throw new Error(`"${to}" is not online, so the message was not sent. Call mail_peers to see who is.`);
+  const loaded = to.startsWith('codex.') ? await loadedThreads() : undefined;
+  const live = await online(to, loaded);
+  const gap = await pushGap(to, loaded);
+  if (!live && !gap) throw new Error(`"${to}" is not online, so the message was not sent. Call mail_peers to see who is.`);
   ensure(dir(to, 'inbox'));
   const id = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
   const msg = { id, from: me(meta), to, body, reply_to: reply_to || null, sent: new Date().toISOString() };
   const tmp = path.join(dir(to, 'inbox'), `.${id}.tmp`);
   fs.writeFileSync(tmp, JSON.stringify(msg));
   fs.renameSync(tmp, path.join(dir(to, 'inbox'), `${id}.json`)); // atomic: reader never sees half a file
-  return `sent ${id} to ${to}`;
+  if (!gap) return `sent ${id} to ${to}`;
+  return `sent ${id} to ${to}, but ${gap}, so it sees the message only when it calls mail_check${to.startsWith('codex.') ? '' : ' or starts its next turn'}`;
 }
 
 function drain(name) {
@@ -319,8 +373,8 @@ const fmt = (msgs) =>
 
 async function check({ wait_seconds = 0 }, meta) {
   const end = Date.now() + Math.min(Number(wait_seconds) || 0, 300) * 1000;
-  for (;;) {
-    const msgs = drain(me(meta)); // again on each pass, so a rename mid-wait doesn't drain the old name's mail
+  for (let pass = 0; ; pass++) {
+    const msgs = drain(me(meta, pass > 0)); // again on each pass, so a rename mid-wait doesn't drain the old name's mail
     if (msgs.length || Date.now() >= end) return fmt(msgs);
     await new Promise((r) => setTimeout(r, 400));
   }
@@ -362,7 +416,10 @@ async function peers(meta) {
     try { thread = fs.readFileSync(path.join(ROOT, n, 'thread'), 'utf8'); } catch {}
     const title = thread && (n.startsWith('codex.') ? (titles ||= codexTitles())[thread] : agyTitle(thread));
     const shared = claude.get(n)?.length > 1 ? `, ${claude.get(n).length} sessions share this name and its mail, so /rename one` : '';
-    rows.push(`${n}${n === self ? ' (you)' : ''} - ${(await online(n, loaded)) ? 'online' : 'offline'}${title ? `, "${title}"` : ''}, last started ${t}${shared}`);
+    const gap = await pushGap(n, loaded);
+    // An open session that push can't reach still takes mail_send, so it is online, with the reason push can't reach it.
+    const state = gap ? `online, no live push: ${gap}` : (await online(n, loaded)) ? 'online' : 'offline';
+    rows.push(`${n}${n === self ? ' (you)' : ''} - ${state}${title ? `, "${title}"` : ''}, last started ${t}${shared}`);
   }
   return rows.join('\n');
 }
