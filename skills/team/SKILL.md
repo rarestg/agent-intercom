@@ -10,9 +10,9 @@ A team is a standing build crew of one or more agents, where a repo would otherw
 The PM's attention goes to steering. It hands reading and searching to fast subagents, a second opinion to a fresh one, and long work that needs what it knows to a fork.
 
 1. **Roll call.** The owner names the members, or the PM proposes online sessions in this repo from `mail_peers` and the owner confirms. Write down each member's address, model and seat before sending anything.
-2. **Seats.** Name each one once. The PM fits seats to the roster, whatever mix it is, and changes them as it sees what each member does well. One rule holds for any mix. Someone other than the builder reads every line it wrote, of another make where the roster has one, and a fresh subagent where it has nobody else. With no members, the PM builds through a fork.
+2. **Seats.** Name each one once. The PM fits seats to the roster, whatever mix it is, and changes them as it sees what each member does well. One rule holds for any mix. Every line the builder wrote gets many eyes, one reader of each make on the roster, the builder's own make through a member or a fresh subagent that didn't write it. With nobody else, a fresh subagent reads. With no members, the PM builds through a fork.
    - **Builder.** Types the change. One builder per change. Two changes that don't touch the same files can run at once, each with its own builder and checkout.
-   - **Line reader.** A partner the PM names for each change. It reads every line the builder wrote and reruns every check it claims. The PM reads the result, not the diff, unless something is off.
+   - **Line readers.** One of each make, per the rule above, on every change and every doc. Each reads every line the builder wrote and reruns every check it claims. Readers who disagree settle it between them, so the round reaches the builder as one consensus. The PM reads the result, not the diff, unless something is off or they can't agree.
    - **Partners.** Brainstorm the plan and review the change. When a change needs eyes that haven't seen the reasoning, any member starts a fresh subagent with only the diff, the goal and the rules.
    - **Upstream.** Who the PM answers to, the lead or the owner, and where its hand-overs go.
 3. **Brief.** Each member gets its own message, then the PM waits for its ack. A member that stays silent is not on the team. The brief holds:
@@ -25,10 +25,10 @@ The PM's attention goes to steering. It hands reading and searching to fast suba
    - The PM sends one task at a time, with its goal, scope, the check that says it's done and a deadline. The member may move the deadline when it takes the task, by saying what it will run and how long that takes. The PM sets a wake for each deadline, since a silent team wakes nobody. No status pings before a deadline or on a schedule, except the nudge in Stalls.
    - Questions go numbered in one message. A reply leads with its verdict, and no change needed is a valid one.
    - The builder hands over only after running the existing tests of the code it touched and checking the rules its brief names. Every reader starts on that first head, and the PM sends their findings as one round, so the builder answers in one push. A verdict is final for its head.
-   - Each reader owns its own check, and none repeats another's. A verdict is the verdict and the must-fixes, one line each with its fix. No list of what passed and no account of method. Evidence goes in a file the verdict names.
+   - Code and docs get every line reader. A designer or QA seat, where the roster has one, owns its own check alone. A verdict is the verdict and the must-fixes, one line each with its fix. No list of what passed and no account of method. Evidence goes in a file the verdict names.
    - A must-fix is something a user would notice, on the cases the repo's rules name. Anything narrower is a follow-up item, not another round.
    - On a fix push, only the reader who asked checks the fix, and only the change.
-   - The repo's tiers decide how much of the team a change gets, or the PM's judgment of how far it can reach where there are none. A small change gets the builder and the line reader and nobody else.
+   - The repo's tiers decide how much of the team a change gets, or the PM's judgment of how far it can reach where there are none. A small change gets the builder and the line readers and nobody else.
    - A third round with must-fixes of the same kind means stop and re-plan.
    - Clean up as you go. A change that makes a doc line, test or file stale removes it in the same change.
 5. **Stalls.** A member that hits a usage limit goes silent with its session still open. One limit can stop every session of one make at once, the PM and its upstream included. Limits reset in minutes or hours, but a failed turn isn't retried, and the member can't see its own stop.
