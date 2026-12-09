@@ -21,9 +21,12 @@ const ROOT = process.env.AGENT_MAIL_DIR || path.join(os.homedir(), '.agent-mail'
 const CLAUDE_SESSIONS = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'sessions');
 const AGY = process.env.AGY_BIN || 'agy';
 const log = (...a) => console.log(new Date().toISOString(), ...a);
+// EPERM means another user's process now has the pid: this user's server is gone.
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const cleanName = (s) => s.replace(/[^\w-]+/g, '-');
 const readPids = (d) => { try { return fs.readdirSync(path.join(d, 'pids')); } catch { return []; } };
+// Online means a session's server is running for the mailbox: each server leaves its pid in <mailbox>/pids while
+// it runs. codex.<thread> and gemini.<conversation> are served by the codex or gemini server, so check that too.
 const running = (name) => readPids(path.join(ROOT, name)).some((p) => alive(Number(p)));
 const routes = () => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'routes.json'), 'utf8')); } catch { return {}; } };
 const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } };
@@ -66,6 +69,17 @@ function claudeSessions() {
   return files.filter((f) => /^\d+\.json$/.test(f)).map((f) => readJson(path.join(CLAUDE_SESSIONS, f)))
     .filter((r) => r?.messagingSocketPath && alive(r.pid) && fs.existsSync(r.messagingSocketPath))
     .map((r) => ({ ...r, t: r.statusUpdatedAt || r.updatedAt || 0 }));
+}
+
+// The live Claude Code sessions that push can reach, by mailbox name.
+function liveClaude() {
+  const out = new Map();
+  for (const r of claudeSessions()) {
+    if (typeof r.name !== 'string' || !r.name) continue;
+    const name = `claude.${cleanName(r.name)}`;
+    out.set(name, [...(out.get(name) || []), r]);
+  }
+  return out;
 }
 
 // The socket never acknowledges a message, so the best available check is that the session kept the
@@ -174,7 +188,7 @@ async function target(kind, want) {
   if (kind === 'claude') {
     // A session named exactly so wins over one whose id merely starts with the same characters.
     const all = claudeSessions();
-    const s = pick(all, want, (x, w) => x.name === w || (x.name && cleanName(x.name) === w)) || pick(all, want, (x, w) => x.sessionId?.startsWith(w));
+    const s = pick(all, want, (x, w) => x.name === w || (typeof x.name === 'string' && cleanName(x.name) === w)) || pick(all, want, (x, w) => x.sessionId?.startsWith(w));
     return s ? { push: (m) => claudePush(s, m) } : `no live Claude session named ${want || '(any)'}`;
   }
   if (kind === 'codex') return codexTarget(want);
@@ -266,11 +280,7 @@ function recoverClaims(name) {
 // Last active: when its inbox or pid files last changed. A server touches its pid file on every call.
 async function mailboxes() {
   const loaded = await loadedThreads();
-  const claude = new Map();
-  for (const s of claudeSessions()) {
-    const n = `claude.${s.name ? cleanName(s.name) : s.name}`;
-    claude.set(n, [...(claude.get(n) || []), s]);
-  }
+  const claude = liveClaude();
   const out = [];
   for (const n of fs.readdirSync(ROOT)) {
     const d = path.join(ROOT, n);
@@ -307,7 +317,7 @@ async function mailboxes() {
   }
   // A live Claude session that hasn't made a mail call has no mailbox yet, but push reaches it.
   for (const [n, [s, ...more]] of claude) {
-    if (s.name && !out.some((m) => m.name === n)) out.push({ name: n, nick: null, dir: null, perSession: true, remote: false, live: true, noDaemon: false, started: s.startedAt || 0, lastActive: 0, thread: null, known: true, cwd: s.cwd || null, sessions: more.length + 1, status: s.status || null, unread: 0 });
+    if (!out.some((m) => m.name === n)) out.push({ name: n, nick: null, dir: null, perSession: true, remote: false, live: true, noDaemon: false, started: s.startedAt || 0, lastActive: 0, thread: null, known: true, cwd: s.cwd || null, sessions: more.length + 1, status: s.status || null, unread: 0 });
   }
   return out;
 }
@@ -368,4 +378,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { deliver, scan, render, main, recoverClaims, prune, mailboxes, ROOT, CLAUDE_SESSIONS, cleanName, claudeSessions, alive, running, NICK, nick, folder };
+module.exports = { deliver, scan, render, main, recoverClaims, prune, mailboxes, ROOT, CLAUDE_SESSIONS, cleanName, liveClaude, running, NICK, nick, folder };

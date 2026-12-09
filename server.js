@@ -7,7 +7,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { loadedThreads, interactiveThreads, noDaemonMailbox } = require('./codex-ws.js');
-const { ROOT, CLAUDE_SESSIONS, cleanName, claudeSessions, running, NICK, nick, folder } = require('./pushd.js');
+const { ROOT, CLAUDE_SESSIONS, cleanName, liveClaude, running, NICK, nick, folder } = require('./pushd.js');
 
 // Names become directory names under ROOT: dot-separated segments of [A-Za-z0-9_-], so "." and ".." can't escape it.
 const NAME = /^[\w-]+(\.[\w-]+)*$/;
@@ -204,19 +204,7 @@ function me(meta, polling = false) {
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => process.exit(0)); // so the exit cleanup runs
 process.on('exit', () => { for (const n of seen) try { fs.rmSync(path.join(ROOT, n, 'pids', String(process.pid)), { force: true }); } catch {} });
 
-// Online means a session's server is running for the mailbox: each server leaves its pid in <mailbox>/pids while
-// it runs. codex.<thread> and gemini.<conversation> are served by the codex or gemini server, so check that too.
 // A live Claude Code session can take pushed mail even without its own server, e.g. one started before the install.
-// The live Claude Code sessions that push can reach, by mailbox name.
-function liveClaude() {
-  const out = new Map();
-  for (const r of claudeSessions()) {
-    if (!r.name) continue;
-    const name = `claude.${cleanName(r.name)}`;
-    out.set(name, [...(out.get(name) || []), r]);
-  }
-  return out;
-}
 function claudeSessionLive(name) { return liveClaude().has(name); }
 // The Codex daemon keeps a thread loaded until about a minute after its last TUI closes, so a Codex thread mailbox
 // is online while its server runs and the daemon has the thread loaded (loadedThreads, null when unknown).
