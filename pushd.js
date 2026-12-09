@@ -61,7 +61,7 @@ function claudeSessions() {
   let files = [];
   try { files = fs.readdirSync(CLAUDE_SESSIONS); } catch { return []; }
   return files.filter((f) => /^\d+\.json$/.test(f)).map((f) => readJson(path.join(CLAUDE_SESSIONS, f)))
-    .filter((r) => r && r.messagingSocketPath && alive(r.pid) && fs.existsSync(r.messagingSocketPath))
+    .filter((r) => r?.messagingSocketPath && alive(r.pid) && fs.existsSync(r.messagingSocketPath))
     .map((r) => ({ ...r, t: r.statusUpdatedAt || r.updatedAt || 0 }));
 }
 

@@ -20,7 +20,8 @@
     "skills"
   ],
   "scripts": {
-    "test": "node --test --test-force-exit test/*.test.js"
+    "test": "node --test --test-force-exit test/*.test.js",
+    "lint": "npx -y @biomejs/biome@2.6.10 lint --error-on-warnings"
   },
   "keywords": [
     "mcp",

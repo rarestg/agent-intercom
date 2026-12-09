@@ -41,7 +41,7 @@ node cli.js push run      # push daemon in the foreground, logs to the terminal
 
 1. Fork, then branch from `main`.
 2. Keep each PR to one change, with a test.
-3. `npm test` must pass. CI runs it on macOS and Linux with Node 20 and 22.
+3. `npm test` and `npm run lint` must pass. CI runs tests on macOS and Linux with Node 20 and 22, and lint on Linux.
 4. Describe how you tested it, especially against a live session if push delivery changed.
 
 ## Guidelines
