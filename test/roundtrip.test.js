@@ -110,8 +110,9 @@ test('mail_peers lists agent folders only', async () => {
   const a = client('a', dir);
   await a.init();
   const text = (await a.call('mail_peers')).content[0].text;
-  // The daemon doesn't deliver to a custom name, and its own row says so, which is when mail_check is the way to read.
+  // The daemon doesn't deliver to a custom name. Its own row says so, and so does the line that tells it to read its mail.
   assert.match(text, /^a \(you\) - online, no live push: the push daemon does not deliver to custom names/m);
+  assert.match(text, /^Live push can't reach this session, since the push daemon does not deliver to custom names\. Read your mail with mail_check until it can\.$/m);
   assert.doesNotMatch(text, /^bin/m);
   a.close();
 });
@@ -402,12 +403,10 @@ test('each agy conversation gets its own mailbox from its registered conversatio
   // The hook recorded the conversation, but the session never registered its push token.
   assert.match(peers, sqlite ? /^gemini\.b48c \(you\) - online, no live push: it has not registered for live push, "List Your Peers"/m : /^gemini\.b48c \(you\) - online, no live push/m);
   assert.match(peers, /^gemini - offline/m, 'the server left the shared mailbox once its conversation was known');
-  // Its own tool results say how to fix that, for as long as it lasts. Nobody else's do.
-  const fix = /not set up for live push\. Run the shell command ".*agy-register\.sh" once/;
-  assert.match(peers, fix);
-  assert.match((await gemini.call('mail_rename', { nickname: 'builder' })).content[0].text, fix);
-  assert.doesNotMatch((await claude.call('mail_peers')).content[0].text, fix);
-  await gemini.call('mail_rename', { nickname: '' });
+  // Its own mail_peers says so in a line of its own, with what to do meanwhile. Nobody else's does.
+  const unreached = /^Live push can't reach this session, since it has not registered for live push\. Read your mail with mail_check until it can\.$/m;
+  assert.match(peers, unreached);
+  assert.doesNotMatch((await claude.call('mail_peers')).content[0].text, /Live push can't reach this session/);
 
   assert.match((await claude.call('mail_send', { to: 'gemini.b48c', body: 'hi b48c' })).content[0].text, /^sent .*only when it calls mail_check or starts its next turn/);
   assert.match((await gemini.call('mail_check')).content[0].text, /hi b48c/);
