@@ -15,7 +15,7 @@ All notable changes to this project. Versions follow [semver](https://semver.org
 
 ### Changed
 - A session with a custom name is marked "no live push" in `mail_peers`, since the daemon doesn't deliver to custom names.
-- `mail_check` is for sessions push can't reach, and the server instructions, the tool description and the plugin skill now say so flatly. Never call it to wait or poll, unless `mail_peers` marks your own row "no live push" or the user says push is off.
+- `mail_check` is for sessions push can't reach, and the server instructions, the tool description and the plugin skill now say so in the same words. Don't call it to wait or poll, unless `mail_peers` marks your own row "no live push" or the user says push is off.
 - An Antigravity session that hasn't registered for push is told how in its own `mail_peers` and `mail_rename` results.
 - The `team` skill puts the roster on every task message, with each member's part or why it sits out, so a member is never left out by accident.
 - The push daemon's "no live session" log line says why, for example an agy conversation without a push token or a Codex thread that isn't on the daemon.

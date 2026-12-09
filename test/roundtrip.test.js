@@ -463,7 +463,7 @@ test('a nickname is shown after the name, and mail reaches the session with or w
   fs.mkdirSync(path.join(dir, 'codex.aaaa.taken', 'inbox'), { recursive: true });
   assert.match(await say(codex, 'mail_rename', { nickname: 'taken' }, meta), /^error: "codex\.aaaa\.taken" is another agent's name/);
   assert.match(await say(codex, 'mail_peers', {}, meta), /^codex\.aaaa\.reader \(you\)/m);
-  // A mailbox that takes that very name later wins it: the nickname is no longer shown, and mail to the name is its own.
+  // A mailbox that takes that very name later wins it. The nickname is no longer shown, and mail to the name is its own.
   fs.mkdirSync(path.join(dir, 'codex.aaaa.reader', 'inbox'), { recursive: true });
   assert.match(await say(codex, 'mail_peers', {}, meta), /^codex\.aaaa \(you\)/m);
   fs.rmSync(path.join(dir, 'codex.aaaa.reader'), { recursive: true });
