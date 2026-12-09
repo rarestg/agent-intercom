@@ -15,13 +15,16 @@ const net = require('net');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
-const { loadedThreads, interactive, noDaemonMailbox } = require('./codex-ws.js');
+const { session, loadedThreads, interactive, noDaemonMailbox } = require('./codex-ws.js');
 
 const ROOT = process.env.AGENT_MAIL_DIR || path.join(os.homedir(), '.agent-mail');
 const CLAUDE_SESSIONS = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'sessions');
 const AGY = process.env.AGY_BIN || 'agy';
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const cleanName = (s) => s.replace(/[^\w-]+/g, '-');
+const readPids = (d) => { try { return fs.readdirSync(path.join(d, 'pids')); } catch { return []; } };
+const running = (name) => readPids(path.join(ROOT, name)).some((p) => alive(Number(p)));
 const routes = () => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'routes.json'), 'utf8')); } catch { return {}; } };
 const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } };
 
@@ -102,7 +105,6 @@ async function codexActiveTurn(s, threadId) {
 
 // Returns a target with push()/close(), or why there is none.
 async function codexTarget(want) {
-  const { session } = require('./codex-ws.js');
   let s;
   try { s = await session(); } catch { return 'no Codex app-server daemon is running'; } // nobody to push to
   try {
@@ -172,7 +174,7 @@ async function target(kind, want) {
   if (kind === 'claude') {
     // A session named exactly so wins over one whose id merely starts with the same characters.
     const all = claudeSessions();
-    const s = pick(all, want, (x, w) => x.name === w || x.name?.replace(/[^\w-]+/g, '-') === w) || pick(all, want, (x, w) => x.sessionId?.startsWith(w));
+    const s = pick(all, want, (x, w) => x.name === w || (x.name && cleanName(x.name) === w)) || pick(all, want, (x, w) => x.sessionId?.startsWith(w));
     return s ? { push: (m) => claudePush(s, m) } : `no live Claude session named ${want || '(any)'}`;
   }
   if (kind === 'codex') return codexTarget(want);
@@ -266,7 +268,7 @@ async function mailboxes() {
   const loaded = await loadedThreads();
   const claude = new Map();
   for (const s of claudeSessions()) {
-    const n = `claude.${s.name?.replace(/[^\w-]+/g, '-')}`;
+    const n = `claude.${s.name ? cleanName(s.name) : s.name}`;
     claude.set(n, [...(claude.get(n) || []), s]);
   }
   const out = [];
@@ -275,8 +277,7 @@ async function mailboxes() {
     if (!fs.existsSync(path.join(d, 'inbox'))) continue;
     try { // a mailbox can vanish mid-read, deleted by a rename or by clean
     const read = (f) => { try { return fs.readFileSync(path.join(d, f), 'utf8'); } catch { return null; } };
-    let pids = [];
-    try { pids = fs.readdirSync(path.join(d, 'pids')); } catch {}
+    const pids = readPids(d);
     const thread = read('thread');
     const served = pids.some((p) => alive(Number(p)));
     const noDaemon = n.startsWith('codex.') && noDaemonMailbox(d);
@@ -367,4 +368,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { deliver, scan, render, main, recoverClaims, prune, mailboxes, NICK, nick, folder };
+module.exports = { deliver, scan, render, main, recoverClaims, prune, mailboxes, ROOT, CLAUDE_SESSIONS, cleanName, claudeSessions, alive, running, NICK, nick, folder };

@@ -7,9 +7,8 @@ const os = require('os');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { loadedThreads, interactiveThreads, noDaemonMailbox } = require('./codex-ws.js');
-const { NICK, nick, folder } = require('./pushd.js');
+const { ROOT, CLAUDE_SESSIONS, cleanName, claudeSessions, running, NICK, nick, folder } = require('./pushd.js');
 
-const ROOT = process.env.AGENT_MAIL_DIR || path.join(os.homedir(), '.agent-mail');
 // Names become directory names under ROOT: dot-separated segments of [A-Za-z0-9_-], so "." and ".." can't escape it.
 const NAME = /^[\w-]+(\.[\w-]+)*$/;
 const BASE = (process.env.AGENT_NAME || 'agent').replace(/[^\w.-]/g, '');
@@ -27,8 +26,6 @@ try { fs.chmodSync(ROOT, 0o700); } catch {}
 
 // AGENT_NAME "claude" becomes claude.<session name>, the name /list-agents shows, so every Claude Code session
 // gets its own mailbox and the push daemon can reach it. Re-read on each call so a /rename takes effect.
-const CLAUDE_SESSIONS = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'sessions');
-const cleanName = (s) => s.replace(/[^\w-]+/g, '-');
 // The process ancestry never changes, so walk it once. Which ancestor has a registry file is checked per call.
 let ancestors = null;
 function agentAncestors() {
@@ -209,26 +206,14 @@ process.on('exit', () => { for (const n of seen) try { fs.rmSync(path.join(ROOT,
 
 // Online means a session's server is running for the mailbox: each server leaves its pid in <mailbox>/pids while
 // it runs. codex.<thread> and gemini.<conversation> are served by the codex or gemini server, so check that too.
-function running(name) {
-  let pids = [];
-  try { pids = fs.readdirSync(dir(name, 'pids')); } catch {}
-  // EPERM means another user's process now has the pid: this user's server is gone.
-  return pids.some((p) => { try { process.kill(Number(p), 0); return true; } catch { return false; } });
-}
 // A live Claude Code session can take pushed mail even without its own server, e.g. one started before the install.
 // The live Claude Code sessions that push can reach, by mailbox name.
 function liveClaude() {
-  let files = [];
-  try { files = fs.readdirSync(CLAUDE_SESSIONS).filter((f) => /^\d+\.json$/.test(f)); } catch {}
   const out = new Map();
-  for (const f of files) {
-    try {
-      const r = JSON.parse(fs.readFileSync(path.join(CLAUDE_SESSIONS, f), 'utf8'));
-      if (!r.name || !fs.existsSync(r.messagingSocketPath || '')) continue;
-      process.kill(r.pid, 0);
-      const name = `claude.${cleanName(r.name)}`;
-      out.set(name, [...(out.get(name) || []), r]);
-    } catch {}
+  for (const r of claudeSessions()) {
+    if (!r.name) continue;
+    const name = `claude.${cleanName(r.name)}`;
+    out.set(name, [...(out.get(name) || []), r]);
   }
   return out;
 }
