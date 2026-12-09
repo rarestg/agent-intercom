@@ -234,14 +234,15 @@ async function pushGap(name, loaded, caller = false) {
   let thread = null;
   try { thread = fs.readFileSync(path.join(ROOT, name, 'thread'), 'utf8'); } catch {}
   const served = caller || running(name);
-  const noDaemon = name.startsWith('codex.') && thread && served && noDaemonMailbox(path.join(ROOT, name));
+  const noDaemon = caller
+    ? BASE === 'codex' && name.startsWith('codex.') && codexNoDaemon()
+    : name.startsWith('codex.') && thread && served && noDaemonMailbox(path.join(ROOT, name));
   if (!caller && !noDaemon && !(await online(name, loaded))) return null;
   if (!DAEMON_NAME.test(name)) return 'the push daemon does not deliver to custom names';
   if (!pushdAlive()) return 'the push daemon is not running';
-  if (noDaemon) {
+  if (noDaemon && (caller || !(loaded === undefined ? await loadedThreads() : loaded)?.has(thread))) {
     // Also when no daemon runs at all: push goes only through the daemon.
-    const threads = caller || loaded !== undefined ? loaded : await loadedThreads();
-    if (!threads?.has(thread)) return 'it runs with --no-daemon, so its thread is not on the Codex app-server daemon';
+    return 'it runs with --no-daemon, so its thread is not on the Codex app-server daemon';
   }
   if (thread && served && !name.startsWith('codex.')) {
     const r = agySession(name.split('.')[0], thread);
@@ -357,7 +358,7 @@ async function send({ to, body, reply_to }, meta) {
   const tmp = path.join(dir(to, 'inbox'), `.${id}.tmp`);
   fs.writeFileSync(tmp, JSON.stringify(msg));
   fs.renameSync(tmp, path.join(dir(to, 'inbox'), `${id}.json`)); // atomic: reader never sees half a file
-  const selfGap = from === to ? gap : await pushGap(from, loaded, true);
+  const selfGap = await pushGap(from, undefined, true);
   const tail = to.startsWith('gemini.') && gap?.startsWith('it has not registered') ? ' or starts its next turn' : '';
   const result = gap ? `sent ${id} to ${shown(to)}, but ${gap}, so it sees the message only when it calls mail_check${tail}` : `sent ${id} to ${shown(to)}`;
   return result + noPushNote(selfGap);

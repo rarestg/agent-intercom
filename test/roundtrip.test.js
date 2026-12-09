@@ -613,3 +613,20 @@ test('a Codex sender to a non-Codex peer does not wait on loadedThreads', async 
   assert.match(r1, /^sent \S+ to claude$/);
   assert.match(r2, /^sent \S+ to claude\n\nLive push can't reach this session, since it runs with --no-daemon/);
 });
+
+test('a Codex sender ignores another process no-daemon marker in its own mailbox', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
+  const codex = client('codex', dir);
+  const claude = client('claude', dir);
+  t.after(() => { codex.close(); claude.close(); });
+  await Promise.all([codex.init(), claude.init()]);
+  const tid = '01a245d2-0000-70b1-a694-99a84b6d1111';
+  fs.mkdirSync(path.join(dir, 'codex.1111', 'pids'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'codex.1111', 'thread'), tid);
+  fs.writeFileSync(path.join(dir, 'codex.1111', 'pids', String(process.pid)), 'no-daemon');
+  const toClaude = (await codex.call('mail_send', { to: 'claude', body: 'hi' }, { threadId: tid })).content[0].text;
+  assert.match(toClaude, /^sent \S+ to claude$/);
+  const toSelf = (await codex.call('mail_send', { to: 'codex.1111', body: 'self' }, { threadId: tid })).content[0].text;
+  assert.match(toSelf, /^sent \S+ to codex\.1111, but it runs with --no-daemon/);
+  assert.doesNotMatch(toSelf, /Live push can't reach this session/);
+});
