@@ -30,7 +30,7 @@ function pick(list, want, match) {
   return want ? list.find((s) => match(s, want)) : list[0];
 }
 
-// A session's nickname, set with mail_rename: one line in <mailbox>/nick. It is a label shown after the name, as in
+// A session's nickname, set with mail_rename, is one line in <mailbox>/nick. It is a label shown after the name, as in
 // gemini.b28d.builder-3. The folder keeps its name and stays the address, so nothing moves when a nickname changes.
 const NICK = /^[\w-]{1,32}$/;
 function nick(name) {

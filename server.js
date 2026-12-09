@@ -18,7 +18,7 @@ if (!NAME.test(BASE)) {
   process.exit(1);
 }
 const dir = (name, sub) => path.join(ROOT, name, sub);
-// A mailbox as mail_peers lists it: its folder name, then its nickname when it has one.
+// A mailbox as mail_peers lists it, which is its folder name and then its nickname when it has one.
 const shown = (name) => { const n = nick(name); return n ? `${name}.${n}` : name; };
 const ensure = (p) => fs.mkdirSync(p, { recursive: true });
 // Mail is private to this user: nobody else can list or read anything below ROOT.
@@ -340,9 +340,9 @@ const TOOLS = [
     name: 'mail_rename',
     title: 'Give this session a nickname',
     description:
-      'Give this session a nickname, shown after its name: "builder-3" turns codex.4f2a into codex.4f2a.builder-3. ' +
+      'Give this session a nickname, shown after its name. "builder-3" turns codex.4f2a into codex.4f2a.builder-3. ' +
       'Use it when your user gives this session a name or a role, so they and other agents can tell it apart in mail_peers. ' +
-      'Call it again to change the nickname, or with an empty string to drop it. Nothing else changes: mail to the name without the nickname still reaches you. ' +
+      'Call it again to change the nickname, or with an empty string to drop it. Mail to the name without the nickname still reaches you. ' +
       'Returns your full name.',
     inputSchema: {
       type: 'object',

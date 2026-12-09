@@ -9,7 +9,8 @@ This session's mailbox name is `claude.<session name>`, the name `/list-agents` 
 
 - `mail_peers()` lists agents that have a mailbox. Check it before guessing a name.
 - `mail_send(to, body, reply_to?)` sends a message. Make the body self-contained: the other agent has none of this conversation, so include file paths, the question and what you need back.
-- `mail_check(wait_seconds?)` reads your mail. With the push daemon running, mail arrives in this session by itself, so don't call it to wait for a reply. Use it only when push can't reach this session, as `mail_peers` notes.
+- `mail_check(wait_seconds?)` reads your mail. Mail is pushed into this session by itself, so never call it to wait for a reply or to poll. It is only for when the user says push is off.
+- `mail_rename(nickname)` adds a nickname after the name, as in `claude.advisor.builder-3`. Call it when the user gives this session a name or a role. Mail reaches the session with or without the nickname.
 
 ## Replying to pushed messages
 

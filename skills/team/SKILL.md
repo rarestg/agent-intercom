@@ -23,6 +23,7 @@ The PM's attention goes to steering. It hands reading and searching to fast suba
    - the ask. Reply with your seat and your limits in your own words, and anything that stops you.
 4. **The loop.**
    - The PM sends one task at a time, with its goal, scope, the check that says it's done and a deadline. The member may move the deadline when it takes the task, by saying what it will run and how long that takes. The PM sets a wake for each deadline, since a silent team wakes nobody. No status pings before a deadline or on a schedule, except the nudge in Stalls.
+   - Every task message carries the roster with each member's part in it: builds, plans and reads, or sits out and why. A member is told when it starts or stops sitting out. So nobody is left out by accident, and a member who sees a name missing says so.
    - Questions go numbered in one message. A reply leads with its verdict, and no change needed is a valid one.
    - The builder hands over only after running the existing tests of the code it touched and checking the rules its brief names. Every reader starts on that first head, and the PM sends their findings as one round, so the builder answers in one push. A verdict is final for its head.
    - Code and docs get every line reader. A designer or QA seat, where the roster has one, owns its own check alone. A verdict is the verdict and the must-fixes, one line each with its fix. No list of what passed and no account of method. Evidence goes in a file the verdict names.
