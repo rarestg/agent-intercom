@@ -290,10 +290,11 @@ async function list() {
     m.status = t?.status?.type || null;
   }
   const state = (m) => (m.remote ? 'on another machine' : m.sessions > 1 ? `online, ${m.sessions} sessions share this name` : m.noDaemon ? `online with --no-daemon, so no push, started ${m.started ? ago(m.started) : '?'} ago` : m.live ? `${activity(m.status)}, started ${m.started ? ago(m.started) : '?'} ago` : `offline for ${m.lastActive ? ago(m.lastActive) : '?'}${m.perSession ? '' : ', kept'}`);
-  const w = Math.max(4, ...rows.map((m) => m.name.length));
+  const shown = (m) => (m.nick ? `${m.name}.${m.nick}` : m.name);
+  const w = Math.max(4, ...rows.map((m) => shown(m).length));
   const sw = Math.max(5, ...rows.map((m) => state(m).length));
   console.log(`${'NAME'.padEnd(w)}  ${'STATE'.padEnd(sw)}  UNREAD  FOLDER`);
-  for (const m of rows) console.log(`${m.name.padEnd(w)}  ${state(m).padEnd(sw)}  ${String(m.unread).padEnd(6)}  ${m.cwd ? path.basename(m.cwd) : ''}`.trimEnd());
+  for (const m of rows) console.log(`${shown(m).padEnd(w)}  ${state(m).padEnd(sw)}  ${String(m.unread).padEnd(6)}  ${m.cwd ? path.basename(m.cwd) : ''}`.trimEnd());
 }
 
 // Deletes every offline per-session mailbox now, unread mail included, as prune does after a day. Keeps the plain
@@ -362,7 +363,7 @@ switch (cmd) {
     break;
   case 'watch':
     if (!NAME.test(rest[0] || '')) { console.error('usage: agent-intercom watch <name>, a mailbox name as mail_peers lists it'); process.exit(1); }
-    watch(rest[0]);
+    watch(require('./pushd.js').folder(rest[0])); // before watch makes the folder, so a nicknamed name never gets its own
     break;
   default:
     console.log(`agent-intercom <command>

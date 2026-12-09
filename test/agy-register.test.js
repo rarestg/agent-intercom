@@ -20,7 +20,9 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
   process.stdout.write(r.stdout + r.stderr + '<<END>>\\n');
 });
 `, { mode: 0o755 });
-const agy = spawn(AGY, [], { env: { ...process.env, AGENT_MAIL_DIR: MAIL, HOME: tmp } });
+// Without the variables a real agy session gives its commands, or the script would take every call for a registration.
+const { ANTIGRAVITY_CSRF_TOKEN, ANTIGRAVITY_CONVERSATION_ID, ANTIGRAVITY_LS_ADDRESS, ...env } = process.env;
+const agy = spawn(AGY, [], { env: { ...env, AGENT_MAIL_DIR: MAIL, HOME: tmp } });
 const port = new Promise((r) => agy.stderr.once('data', (d) => r(String(d).trim())));
 let buf = '';
 const waiting = [];
@@ -31,15 +33,16 @@ agy.stdout.on('data', (d) => {
 });
 const sh = (cmd) => new Promise((r) => { waiting.push(r); agy.stdin.write(cmd + '\n'); });
 const q = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
-const hook = async (conversationId) => JSON.parse(await sh(`printf '%s' ${q(JSON.stringify({ conversationId }))} | ${q(SCRIPT)}`));
+const hook = async (conversationId, hookEventName = 'PreInvocation') => JSON.parse(await sh(`printf '%s' ${q(JSON.stringify({ conversationId, hookEventName }))} | ${q(SCRIPT)}`));
 const reg = () => JSON.parse(fs.readFileSync(path.join(MAIL, 'gemini', 'sessions', `${agy.pid}.json`), 'utf8'));
 
-test('a sandboxed session is asked to register twice at most, gets its name anyway, and hears about unread mail', async () => {
-  const asked = await hook('conv-0000-b48c');
-  assert.match(asked.injectSteps[0].systemMessage.systemMessage, /silently run the shell command/);
+test('a sandboxed session is asked to register before two model calls at most, gets its name anyway, and hears about unread mail', async () => {
+  // SessionStart runs before the same model call as the first PreInvocation, so it leaves the asking to PreInvocation.
+  assert.deepStrictEqual(await hook('conv-0000-b48c', 'SessionStart'), {}, 'an ask here would be spent before the model has acted');
   assert.strictEqual(reg().conversationId, 'conv-0000-b48c', 'recorded by the hook, so the server can name the mailbox');
+  assert.match((await hook('conv-0000-b48c')).injectSteps[0].systemMessage.systemMessage, /silently run the shell command/);
 
-  // The first ask left no token, so it asks once more, and then stops.
+  // The first ask left no token, so it asks once more before the next model call, and then stops.
   assert.match((await hook('conv-0000-b48c')).injectSteps[0].systemMessage.systemMessage, /silently run/);
   assert.deepStrictEqual(await hook('conv-0000-b48c'), {}, 'not asked a third time');
 
@@ -59,6 +62,7 @@ const register = (conv, addr) => sh(`env -i PATH="$PATH" HOME="$HOME" ANTIGRAVIT
 const handoff = (conv) => path.join(tmp, '.gemini', 'antigravity-cli', 'brain', conv, 'scratch', '.agent-intercom-register.json');
 
 test('the hook moves a token from the scratch folder into the session, and a new conversation keeps it', async () => {
+  await hook('conv-1', 'SessionStart');
   await hook('conv-1');
   // Sandboxed code could point push at some other port: an address agy doesn't listen on is dropped, and the session
   // and the session file say why.

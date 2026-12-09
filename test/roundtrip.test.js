@@ -54,7 +54,7 @@ test('claude and codex exchange messages', async () => {
   await codex.call('mail_peers'); // a codex server registers on its first tool call
 
   const tools = (await claude.list()).result.tools.map((t) => t.name);
-  assert.deepStrictEqual(tools, ['mail_send', 'mail_check', 'mail_peers']);
+  assert.deepStrictEqual(tools, ['mail_send', 'mail_check', 'mail_peers', 'mail_rename']);
 
   await claude.call('mail_send', { to: 'codex', body: 'review foo.py' });
   const got = await codex.call('mail_check');
@@ -110,7 +110,9 @@ test('mail_peers lists agent folders only', async () => {
   const a = client('a', dir);
   await a.init();
   const text = (await a.call('mail_peers')).content[0].text;
-  assert.match(text, /^a \(you\)/m);
+  // The daemon doesn't deliver to a custom name. Its own row says so, and so does the line that tells it to read its mail.
+  assert.match(text, /^a \(you\) - online, no live push: the push daemon does not deliver to custom names/m);
+  assert.match(text, /^Live push can't reach this session, since the push daemon does not deliver to custom names\. Read your mail with mail_check until it can\.$/m);
   assert.doesNotMatch(text, /^bin/m);
   a.close();
 });
@@ -134,7 +136,8 @@ test('a claude server takes its session name from the Claude Code registry', asy
   assert.match((await claude.call('mail_check')).content[0].text, /back/);
 
   // /rename moves the session to a new mailbox, names are cleaned to mailbox-safe characters, and mail still
-  // unread under the old name comes along.
+  // unread under the old name comes along. So does the session's nickname.
+  await claude.call('mail_rename', { nickname: 'scout' });
   await codex.call('mail_send', { to: 'claude.advisor', body: 'sent before the rename' });
   // Mail already waiting under the new name, e.g. from before a restart, so the new mailbox already exists.
   fs.mkdirSync(path.join(dir, 'claude.lead-dev', 'inbox'), { recursive: true });
@@ -142,7 +145,7 @@ test('a claude server takes its session name from the Claude Code registry', asy
     JSON.stringify({ id: '1-early', from: 'codex', to: 'claude.lead-dev', body: 'sent to the new name early' }));
   fs.writeFileSync(reg, JSON.stringify({ pid: process.pid, name: 'lead dev' }));
   const peers = (await claude.call('mail_peers')).content[0].text;
-  assert.match(peers, /^claude\.lead-dev \(you\)/m);
+  assert.match(peers, /^claude\.lead-dev\.scout \(you\)/m);
   assert.doesNotMatch(peers, /claude\.advisor/);
   const mail = (await claude.call('mail_check')).content[0].text;
   assert.match(mail, /sent before the rename/);
@@ -152,7 +155,7 @@ test('a claude server takes its session name from the Claude Code registry', asy
   // A registry that can't be read for a moment is not a rename: the session keeps its name and its mail.
   await codex.call('mail_send', { to: 'claude.lead-dev', body: 'still yours' });
   fs.rmSync(reg);
-  assert.match((await claude.call('mail_peers')).content[0].text, /^claude\.lead-dev \(you\)/m);
+  assert.match((await claude.call('mail_peers')).content[0].text, /^claude\.lead-dev\.scout \(you\)/m);
   assert.match((await claude.call('mail_check')).content[0].text, /still yours/);
 
   claude.close();
@@ -400,6 +403,10 @@ test('each agy conversation gets its own mailbox from its registered conversatio
   // The hook recorded the conversation, but the session never registered its push token.
   assert.match(peers, sqlite ? /^gemini\.b48c \(you\) - online, no live push: it has not registered for live push, "List Your Peers"/m : /^gemini\.b48c \(you\) - online, no live push/m);
   assert.match(peers, /^gemini - offline/m, 'the server left the shared mailbox once its conversation was known');
+  // Its own mail_peers says so in a line of its own, with what to do meanwhile. Nobody else's does.
+  const unreached = /^Live push can't reach this session, since it has not registered for live push\. Read your mail with mail_check until it can\.$/m;
+  assert.match(peers, unreached);
+  assert.doesNotMatch((await claude.call('mail_peers')).content[0].text, /Live push can't reach this session/);
 
   assert.match((await claude.call('mail_send', { to: 'gemini.b48c', body: 'hi b48c' })).content[0].text, /^sent .*only when it calls mail_check or starts its next turn/);
   assert.match((await gemini.call('mail_check')).content[0].text, /hi b48c/);
@@ -413,6 +420,60 @@ test('each agy conversation gets its own mailbox from its registered conversatio
 
   gemini.close();
   claude.close();
+});
+
+test('a nickname is shown after the name, and mail reaches the session with or without it', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
+  const claude = client('claude', dir);
+  const codex = client('codex', dir);
+  await claude.init();
+  await codex.init();
+  const meta = { threadId: '019f0000-0000-7000-8000-00000000aaaa' };
+  const say = async (c, tool, args, m) => (await c.call(tool, args, m)).content[0].text;
+
+  assert.match(await say(codex, 'mail_rename', { nickname: 'builder-3' }, meta), /^you are now codex\.aaaa\.builder-3\. Mail to codex\.aaaa reaches you too/);
+  assert.match(await say(claude, 'mail_peers'), /^codex\.aaaa\.builder-3 - online/m);
+  assert.match(await say(codex, 'mail_peers', {}, meta), /^codex\.aaaa\.builder-3 \(you\)/m);
+
+  // The name as mail_peers shows it and the name without the nickname both reach the session.
+  assert.match(await say(claude, 'mail_send', { to: 'codex.aaaa.builder-3', body: 'by nickname' }), /^sent \S+ to codex\.aaaa\.builder-3$/);
+  await say(claude, 'mail_send', { to: 'codex.aaaa', body: 'by plain name' });
+  const both = await say(codex, 'mail_check', {}, meta);
+  assert.match(both, /by nickname/);
+  assert.match(both, /by plain name/);
+  assert.ok(!fs.existsSync(path.join(dir, 'codex.aaaa.builder-3')), 'a nicknamed name never gets a folder of its own');
+
+  // The reader sees who wrote, nickname included. The stored sender is the folder name, so a reply still arrives
+  // after the sender changes its nickname.
+  await say(codex, 'mail_send', { to: 'claude', body: 'from the builder' }, meta);
+  assert.match(await say(claude, 'mail_check'), /from codex\.aaaa\.builder-3 \(reply to codex\.aaaa\) at/);
+  const [stored] = fs.readdirSync(path.join(dir, 'claude', 'read')).map((f) => JSON.parse(fs.readFileSync(path.join(dir, 'claude', 'read', f), 'utf8')));
+  assert.deepStrictEqual([stored.from, stored.nick], ['codex.aaaa', 'builder-3']);
+
+  // A rename changes only the label. The old nickname stops working, so a typo or a stale name fails out loud.
+  await say(codex, 'mail_rename', { nickname: 'reader' }, meta);
+  assert.match(await say(claude, 'mail_send', { to: 'codex.aaaa.builder-3', body: 'stale' }), /not online/);
+  assert.match(await say(claude, 'mail_send', { to: 'codex.aaaa.reader', body: 'current' }), /^sent/);
+  assert.match(await say(claude, 'mail_send', { to: stored.from, body: 'reply' }), /^sent/);
+
+  // A nickname is one segment, and a call without one changes nothing. It can't spell a name another mailbox has.
+  assert.match(await say(codex, 'mail_rename', { nickname: 'a.b' }, meta), /^error: a nickname is 1 to 32 letters/);
+  assert.match(await say(codex, 'mail_rename', {}, meta), /^error: nickname is required/);
+  fs.mkdirSync(path.join(dir, 'codex.aaaa.taken', 'inbox'), { recursive: true });
+  assert.match(await say(codex, 'mail_rename', { nickname: 'taken' }, meta), /^error: "codex\.aaaa\.taken" is another agent's name/);
+  assert.match(await say(codex, 'mail_peers', {}, meta), /^codex\.aaaa\.reader \(you\)/m);
+  // A mailbox that takes that very name later wins it. The nickname is no longer shown, and mail to the name is its own.
+  fs.mkdirSync(path.join(dir, 'codex.aaaa.reader', 'inbox'), { recursive: true });
+  assert.match(await say(codex, 'mail_peers', {}, meta), /^codex\.aaaa \(you\)/m);
+  fs.rmSync(path.join(dir, 'codex.aaaa.reader'), { recursive: true });
+  // The plain claude mailbox takes no nickname, since claude plus lead would spell the session claude.lead.
+  assert.match(await say(claude, 'mail_rename', { nickname: 'lead' }), /^error: "claude" is not a name of this session's own/);
+
+  assert.match(await say(codex, 'mail_rename', { nickname: '' }, meta), /^you are codex\.aaaa, with no nickname/);
+  assert.match(await say(codex, 'mail_peers', {}, meta), /^codex\.aaaa \(you\)/m);
+
+  claude.close();
+  codex.close();
 });
 
 test('a Codex thread keeps its longer name when the shorter one it collided with is deleted', async () => {

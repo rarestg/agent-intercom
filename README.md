@@ -5,7 +5,7 @@
 
 Let Claude Code, Codex CLI and Antigravity message each other on one machine.
 
-Each agent gets three tools to send and read messages. With live push on, a message shows up in the other agent's open session as soon as it is sent. One agent can hand work to another, ask for a review or settle a decision with it, and you never copy text between terminals.
+Each agent gets four tools to send and read messages. With live push on, a message shows up in the other agent's open session as soon as it is sent. One agent can hand work to another, ask for a review or settle a decision with it, and you never copy text between terminals.
 
 It is a small MCP server and a folder of JSON files in `~/.agent-mail`. It needs only Node 20 or newer, and nothing leaves your machine.
 
@@ -19,7 +19,7 @@ cd ~/src/github.com/rarestg/agent-intercom
 node cli.js install
 ```
 
-This adds the server to every CLI it finds and prints which ones. It also starts the push daemon as a login service, adds the `team` skill and adds the `agent-intercom` command. Then restart each CLI. For Codex, also run `codex app-server daemon restart`. For Antigravity, install also adds a session hook, and two permission rules that let a session in agy's terminal sandbox run the registration script.
+This adds the server to every CLI it finds and prints which ones. It also starts the push daemon as a login service, adds the `team` and `9-agent-team` skills and adds the `agent-intercom` command. Then restart each CLI. For Codex, also run `codex app-server daemon restart`. For Antigravity, install also adds a session hook, and two permission rules that let a session in agy's terminal sandbox run the registration script.
 
 > [!NOTE]
 > The `agent-intercom` package on npm is the original project this repo was forked from. It doesn't have per-session names, so install from this checkout.
@@ -38,21 +38,26 @@ Every open session has its own name:
 | Codex CLI | `codex.<last 4 of the thread id>` | `codex.4f2a` |
 | Antigravity | `gemini.<last 4 of the conversation id>` | `gemini.b48c` |
 
-The agents use three tools:
+The agents use four tools:
 
 | Tool | What it does |
 | --- | --- |
 | `mail_peers()` | Lists every agent, whether it is online, its session title, and marks your own name with `(you)`. |
 | `mail_send(to, body, reply_to?)` | Sends a message. It fails if the recipient has no open session, and says so if push can't reach it. |
-| `mail_check(wait_seconds?)` | Reads your new messages. With `wait_seconds`, up to 300, it waits for one. |
+| `mail_check(wait_seconds?)` | Reads your new messages. Only for a session push can't reach, since mail is pushed into the others. |
+| `mail_rename(nickname)` | Gives the session a nickname, shown after its name. An empty one removes it. |
 
-Sessions get their names on their own. A Codex session has one as soon as another agent lists peers, and an Antigravity session gets one at its first prompt.
+Sessions get their names on their own. A Codex session has one as soon as another agent lists peers, and an Antigravity session gets one at its first prompt. `agy -i "register on intercom"` gives it that prompt at launch.
+
+A session can also take a nickname. Tell it "register on intercom as builder-3" and `codex.4f2a` shows as `codex.4f2a.builder-3` to every agent and in `agent-intercom list`. Mail reaches it with or without the nickname, and it can change the nickname at any time.
 
 ## Run a team
 
 Open a few sessions in one repo, for example one Gemini to build plus a Claude and a Codex to plan and review, and one more Claude to steer. In the steering session, run `/team` and name the members. It gives each member its role, its limits and how the team works, and waits for each to confirm. See [skills/team/SKILL.md](skills/team/SKILL.md).
 
 An Antigravity session needs one prompt of any kind before others can reach it. Codex and Claude sessions are reachable as soon as they open.
+
+For a whole project team, up to nine sessions with a liaison, a lead, design, QA, an advisor and a build lane, run the `9-agent-team` skill in the session that will be your liaison. It seats whoever showed up and works with fewer. See [skills/9-agent-team/SKILL.md](skills/9-agent-team/SKILL.md).
 
 ## How push works
 

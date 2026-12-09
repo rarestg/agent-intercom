@@ -22,7 +22,7 @@ process.env.AGENT_MAIL_DIR = MAIL;
 process.env.CLAUDE_CONFIG_DIR = CLAUDE;
 process.env.AGY_BIN = AGY;
 process.env.CODEX_DAEMON_DIR = path.join(tmp, 'no-codex-daemon');
-const { deliver, scan, recoverClaims, prune } = require('../pushd.js');
+const { deliver, scan, recoverClaims, prune, render } = require('../pushd.js');
 const { codexDaemon } = require('./fake-codex.js');
 
 function drop(to, body) {
@@ -59,6 +59,12 @@ function fakeClaude(name, updatedAt, { hangUp = false, sessionId = crypto.random
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 400));
+
+test('a pushed message shows the sender\'s nickname and asks for the reply at its folder name', () => {
+  const text = render({ id: '1-a', from: 'codex.4f2a', nick: 'builder-3', body: 'hi' });
+  assert.match(text, /^\[agent-intercom\] message 1-a from codex\.4f2a\.builder-3:\nhi/);
+  assert.match(text, /to "codex\.4f2a", reply_to "1-a"/, 'a reply still arrives after the sender changes its nickname');
+});
 
 test('pushes mail into a live Claude session over its peer socket', async () => {
   const a = fakeClaude('alpha', 1);
