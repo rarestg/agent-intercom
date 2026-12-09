@@ -20,7 +20,9 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
   process.stdout.write(r.stdout + r.stderr + '<<END>>\\n');
 });
 `, { mode: 0o755 });
-const agy = spawn(AGY, [], { env: { ...process.env, AGENT_MAIL_DIR: MAIL, HOME: tmp } });
+// Without the variables a real agy session gives its commands, or the script would take every call for a registration.
+const { ANTIGRAVITY_CSRF_TOKEN, ANTIGRAVITY_CONVERSATION_ID, ANTIGRAVITY_LS_ADDRESS, ...env } = process.env;
+const agy = spawn(AGY, [], { env: { ...env, AGENT_MAIL_DIR: MAIL, HOME: tmp } });
 const port = new Promise((r) => agy.stderr.once('data', (d) => r(String(d).trim())));
 let buf = '';
 const waiting = [];

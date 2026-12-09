@@ -110,7 +110,8 @@ test('mail_peers lists agent folders only', async () => {
   const a = client('a', dir);
   await a.init();
   const text = (await a.call('mail_peers')).content[0].text;
-  assert.match(text, /^a \(you\)/m);
+  // The daemon doesn't deliver to a custom name, and its own row says so, which is when mail_check is the way to read.
+  assert.match(text, /^a \(you\) - online, no live push: the push daemon does not deliver to custom names/m);
   assert.doesNotMatch(text, /^bin/m);
   a.close();
 });
@@ -438,13 +439,15 @@ test('a nickname is shown after the name, and mail reaches the session with or w
   // The name as mail_peers shows it and the name without the nickname both reach the session.
   assert.match(await say(claude, 'mail_send', { to: 'codex.aaaa.builder-3', body: 'by nickname' }), /^sent \S+ to codex\.aaaa\.builder-3$/);
   await say(claude, 'mail_send', { to: 'codex.aaaa', body: 'by plain name' });
-  assert.match(await say(codex, 'mail_check', {}, meta), /by nickname[^]*by plain name/);
+  const both = await say(codex, 'mail_check', {}, meta);
+  assert.match(both, /by nickname/);
+  assert.match(both, /by plain name/);
   assert.ok(!fs.existsSync(path.join(dir, 'codex.aaaa.builder-3')), 'a nicknamed name never gets a folder of its own');
 
   // The reader sees who wrote, nickname included. The stored sender is the folder name, so a reply still arrives
   // after the sender changes its nickname.
   await say(codex, 'mail_send', { to: 'claude', body: 'from the builder' }, meta);
-  assert.match(await say(claude, 'mail_check'), /from codex\.aaaa\.builder-3 at/);
+  assert.match(await say(claude, 'mail_check'), /from codex\.aaaa\.builder-3 \(reply to codex\.aaaa\) at/);
   const [stored] = fs.readdirSync(path.join(dir, 'claude', 'read')).map((f) => JSON.parse(fs.readFileSync(path.join(dir, 'claude', 'read', f), 'utf8')));
   assert.deepStrictEqual([stored.from, stored.nick], ['codex.aaaa', 'builder-3']);
 
@@ -454,11 +457,18 @@ test('a nickname is shown after the name, and mail reaches the session with or w
   assert.match(await say(claude, 'mail_send', { to: 'codex.aaaa.reader', body: 'current' }), /^sent/);
   assert.match(await say(claude, 'mail_send', { to: stored.from, body: 'reply' }), /^sent/);
 
-  // A nickname is one segment, and it can't spell a name another mailbox already has.
+  // A nickname is one segment, and a call without one changes nothing. It can't spell a name another mailbox has.
   assert.match(await say(codex, 'mail_rename', { nickname: 'a.b' }, meta), /^error: a nickname is 1 to 32 letters/);
+  assert.match(await say(codex, 'mail_rename', {}, meta), /^error: nickname is required/);
   fs.mkdirSync(path.join(dir, 'codex.aaaa.taken', 'inbox'), { recursive: true });
   assert.match(await say(codex, 'mail_rename', { nickname: 'taken' }, meta), /^error: "codex\.aaaa\.taken" is another agent's name/);
   assert.match(await say(codex, 'mail_peers', {}, meta), /^codex\.aaaa\.reader \(you\)/m);
+  // A mailbox that takes that very name later wins it: the nickname is no longer shown, and mail to the name is its own.
+  fs.mkdirSync(path.join(dir, 'codex.aaaa.reader', 'inbox'), { recursive: true });
+  assert.match(await say(codex, 'mail_peers', {}, meta), /^codex\.aaaa \(you\)/m);
+  fs.rmSync(path.join(dir, 'codex.aaaa.reader'), { recursive: true });
+  // The plain claude mailbox takes no nickname, since claude plus lead would spell the session claude.lead.
+  assert.match(await say(claude, 'mail_rename', { nickname: 'lead' }), /^error: "claude" is not a name of this session's own/);
 
   assert.match(await say(codex, 'mail_rename', { nickname: '' }, meta), /^you are codex\.aaaa, with no nickname/);
   assert.match(await say(codex, 'mail_peers', {}, meta), /^codex\.aaaa \(you\)/m);

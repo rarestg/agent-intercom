@@ -3,7 +3,7 @@
 # with `agy agentapi send-message`. That call needs the session's language-server address and CSRF token,
 # which agy only puts in its run_command environment, not in hook or MCP server environments. Two modes:
 #  - as an agy hook, SessionStart and PreInvocation, outside agy's sandbox: record <agy pid>.json with the
-#    conversation id, and ask the agent once per conversation to run this script from its shell tool.
+#    conversation id, and ask the agent, before two model calls at most, to run this script from its shell tool.
 #  - from agy's run_command, ANTIGRAVITY_CSRF_TOKEN set, possibly inside the sandbox where agy's process is
 #    invisible: leave the token in the conversation's scratch folder. The hook moves it into the session file
 #    before the model's next step.
@@ -37,7 +37,8 @@ while [ "${p:-1}" -gt 1 ]; do
 done
 
 # Hook mode. The hook runs outside agy's sandbox but gets no token, so it records the conversation itself, which is
-# enough for the session's mailbox name, and asks the agent once per conversation to run this script for the token.
+# enough for the session's mailbox name. SessionStart only records. PreInvocation also asks the agent to run this
+# script for the token, twice at most.
 # Without a token there is no push, so before each turn it tells the agent about unread mail instead.
 [ -n "$agy_pid" ] || { echo '{}'; exit 0; }
 REG="$d/$agy_pid.json" PID=$agy_pid SCRATCH=$(scratch @) SELF=$SELF ROOT=${AGENT_MAIL_DIR:-$HOME/.agent-mail} AGENT=$AGENT python3 -c 'import glob,json,os,re,shutil,subprocess,sys,time

@@ -32,9 +32,15 @@ function pick(list, want, match) {
 
 // A session's nickname, set with mail_rename, is one line in <mailbox>/nick. It is a label shown after the name, as in
 // gemini.b28d.builder-3. The folder keeps its name and stays the address, so nothing moves when a nickname changes.
+// Only a session's own mailbox has one, a name with a dot: a plain name plus a nickname could spell a session's name,
+// as claude plus lead spells claude.lead. A nickname that spells another mailbox's name is ignored, as that name wins.
 const NICK = /^[\w-]{1,32}$/;
 function nick(name) {
-  try { const n = fs.readFileSync(path.join(ROOT, name, 'nick'), 'utf8').trim(); return NICK.test(n) ? n : null; } catch { return null; }
+  if (!name.includes('.')) return null;
+  try {
+    const n = fs.readFileSync(path.join(ROOT, name, 'nick'), 'utf8').trim();
+    return NICK.test(n) && !fs.existsSync(path.join(ROOT, `${name}.${n}`)) ? n : null;
+  } catch { return null; }
 }
 // The mailbox folder for a name someone typed, which may end in the session's current nickname, as mail_peers and
 // list show it. An exact folder name wins.

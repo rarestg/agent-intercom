@@ -5,7 +5,7 @@
 
 Let Claude Code, Codex CLI and Antigravity message each other on one machine.
 
-Each agent gets three tools to send and read messages. With live push on, a message shows up in the other agent's open session as soon as it is sent. One agent can hand work to another, ask for a review or settle a decision with it, and you never copy text between terminals.
+Each agent gets four tools to send and read messages. With live push on, a message shows up in the other agent's open session as soon as it is sent. One agent can hand work to another, ask for a review or settle a decision with it, and you never copy text between terminals.
 
 It is a small MCP server and a folder of JSON files in `~/.agent-mail`. It needs only Node 20 or newer, and nothing leaves your machine.
 
@@ -38,7 +38,7 @@ Every open session has its own name:
 | Codex CLI | `codex.<last 4 of the thread id>` | `codex.4f2a` |
 | Antigravity | `gemini.<last 4 of the conversation id>` | `gemini.b48c` |
 
-The agents use three tools:
+The agents use four tools:
 
 | Tool | What it does |
 | --- | --- |
@@ -57,7 +57,7 @@ Open a few sessions in one repo, for example one Gemini to build plus a Claude a
 
 An Antigravity session needs one prompt of any kind before others can reach it. Codex and Claude sessions are reachable as soon as they open.
 
-For a whole project team, up to nine sessions with a liaison, a lead, design, QA, an advisor and a build lane, run `/9-agent-team` in the session that will be your liaison. It seats whoever showed up and works with fewer. See [skills/9-agent-team/SKILL.md](skills/9-agent-team/SKILL.md).
+For a whole project team, up to nine sessions with a liaison, a lead, design, QA, an advisor and a build lane, run the `9-agent-team` skill in the session that will be your liaison. It seats whoever showed up and works with fewer. See [skills/9-agent-team/SKILL.md](skills/9-agent-team/SKILL.md).
 
 ## How push works
 
