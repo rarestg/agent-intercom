@@ -10,9 +10,12 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-cli-'));
 const run = (...args) => spawnSync('node', [CLI, ...args], { encoding: 'utf8', env: { ...process.env, AGENT_MAIL_DIR: dir, CLAUDE_CONFIG_DIR: dir }, timeout: 5000 });
 
 test('list shows mailboxes only, and clean deletes the offline sessions', () => {
-  for (const n of ['gemini.4f2a', 'claude.open', 'codex', 'claude-gpu']) fs.mkdirSync(path.join(dir, n, 'inbox'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'pushd.alive'), String(process.pid));
+  for (const n of ['gemini.4f2a', 'claude.open', 'claude.nosock', 'codex', 'claude-gpu']) fs.mkdirSync(path.join(dir, n, 'inbox'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'claude.open', 'pids'));
   fs.writeFileSync(path.join(dir, 'claude.open', 'pids', String(process.pid)), '');
+  fs.mkdirSync(path.join(dir, 'claude.nosock', 'pids'));
+  fs.writeFileSync(path.join(dir, 'claude.nosock', 'pids', String(process.pid)), '');
   fs.writeFileSync(path.join(dir, 'claude-gpu', 'remote'), '');
   fs.writeFileSync(path.join(dir, 'claude.open', 'cwd'), '/home/me/src/my-app');
   fs.writeFileSync(path.join(dir, 'claude.open', 'nick'), 'lead\n');
@@ -20,20 +23,26 @@ test('list shows mailboxes only, and clean deletes the offline sessions', () => 
   const old = new Date(Date.now() - 3600 * 1000);
   fs.utimesSync(path.join(dir, 'gemini.4f2a', 'inbox'), old, old); // an hour quiet, so clean takes it
   fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
-  // A live Claude session with no mailbox yet, busy by its own registry.
+  // A live Claude session with no mailbox yet, busy by its own registry, plus a socket for claude.open.
   fs.mkdirSync(path.join(dir, 'sessions'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'busy.sock'), '');
+  fs.writeFileSync(path.join(dir, 'open.sock'), '');
   fs.writeFileSync(path.join(dir, 'sessions', '7.json'), JSON.stringify({ pid: process.pid, name: 'busy one', status: 'busy', cwd: '/src/api', messagingSocketPath: path.join(dir, 'busy.sock') }));
+  fs.writeFileSync(path.join(dir, 'sessions', '8.json'), JSON.stringify({ pid: process.pid, name: 'open', messagingSocketPath: path.join(dir, 'open.sock') }));
   const out = run('list').stdout;
   fs.rmSync(path.join(dir, 'sessions'), { recursive: true });
   assert.match(out, /^claude\.busy-one +working, started .* api$/m);
   assert.match(out, /^claude\.open\.lead +online, started .* my-app$/m, 'a nickname is shown after the name');
+  assert.match(out, /^claude\.nosock +online, no live push socket, started/m);
   assert.match(out, /^gemini\.4f2a +offline for 1h +0$/m);
   assert.match(out, /^claude-gpu +on another machine/m);
   assert.match(out, /^codex +offline for \d+m, kept/m);
   assert.doesNotMatch(out, /^bin /m);
+  assert.doesNotMatch(out, /push daemon is not running/);
+  fs.rmSync(path.join(dir, 'pushd.alive'));
+  assert.match(run('list').stdout, /\nThe push daemon is not running\.$/m);
   assert.match(run('clean').stdout, /^deleted gemini\.4f2a, offline for 1h$/m);
-  for (const n of ['claude.open', 'codex', 'claude-gpu']) assert.ok(fs.existsSync(path.join(dir, n)), `${n} kept`);
+  for (const n of ['claude.open', 'claude.nosock', 'codex', 'claude-gpu']) assert.ok(fs.existsSync(path.join(dir, n)), `${n} kept`);
   assert.ok(!fs.existsSync(path.join(dir, 'gemini.4f2a')));
 });
 

@@ -16,6 +16,9 @@ const spawnClient = (name, dir, env) => client(name, dir, dir, env);
 // With a launcher [program, ...args], the server runs as a child of that program, called with the server's path and
 // the args, the way a Codex TUI runs its own server with --no-daemon.
 function client(name, dir, claudeDir = dir, env = {}, launcher) {
+  // Seed a fresh daemon marker so existing tests assume a live push daemon unless a test removes or backdates it.
+  const aliveFile = path.join(dir, 'pushd.alive');
+  if (!fs.existsSync(aliveFile)) fs.writeFileSync(aliveFile, String(process.pid));
   // CODEX_DAEMON_DIR points at nothing unless a test passes a fake daemon, so the real one is never asked.
   const p = spawn(launcher ? launcher[0] : 'node', launcher ? [SERVER, ...launcher.slice(1)] : [SERVER], { env: { ...process.env, AGENT_NAME: name, AGENT_MAIL_DIR: dir, CLAUDE_CONFIG_DIR: claudeDir,
     CODEX_DAEMON_DIR: path.join(dir, 'no-codex-daemon'), ...env } });
@@ -486,4 +489,96 @@ test('a Codex thread keeps its longer name when the shorter one it collided with
   fs.rmSync(path.join(dir, 'codex.beef'), { recursive: true }); // the push daemon's cleanup removed it
   assert.match(await peers('bbbb2222-1111-beef'), /^codex\.111-beef \(you\)/m);
   codex.close();
+});
+
+test('mail_peers and mail_send report when the push daemon is missing, stale, or has a dead pid', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
+  const claude = client('claude', dir);
+  const codex = client('codex', dir);
+  await claude.init();
+  await codex.init();
+  await codex.call('mail_peers');
+  fs.mkdirSync(path.join(dir, 'claude-gpu', 'inbox'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'claude-gpu', 'remote'), '');
+
+  const aliveFile = path.join(dir, 'pushd.alive');
+  fs.rmSync(aliveFile);
+  const peers = (await claude.call('mail_peers')).content[0].text;
+  assert.match(peers, /^claude \(you\) - online, no live push: the push daemon is not running/m);
+  assert.match(peers, /^codex - online, no live push: the push daemon is not running/m);
+  assert.match(peers, /^claude-gpu - online,/m);
+  assert.match(peers, /Live push can't reach this session, since the push daemon is not running\. Read your mail with mail_check until it can\.$/);
+
+  const sent = (await claude.call('mail_send', { to: 'codex', body: 'hi' })).content[0].text;
+  assert.match(sent, /^sent \S+ to codex, but the push daemon is not running, so it sees the message only when it calls mail_check\n\nLive push can't reach this session, since the push daemon is not running\. Read your mail with mail_check until it can\.$/);
+  assert.doesNotMatch(sent, /starts its next turn/);
+  assert.match((await codex.call('mail_check')).content[0].text, /hi/);
+
+  const remoteSent = (await claude.call('mail_send', { to: 'claude-gpu', body: 'remote hi' })).content[0].text;
+  assert.match(remoteSent, /^sent \S+ to claude-gpu\n\nLive push can't reach this session, since the push daemon is not running/);
+
+  assert.match((await claude.call('mail_send', { to: 'nobody', body: 'x' })).content[0].text, /"nobody" is not online/);
+  const exited = new Promise((r) => codex.proc.once('exit', r));
+  codex.close();
+  await exited;
+  assert.match((await claude.call('mail_send', { to: 'codex', body: 'late' })).content[0].text, /"codex" is not online/);
+  assert.match((await claude.call('mail_peers')).content[0].text, /^codex - offline/m);
+
+  // Stale heartbeat (older than 60s) with a live PID counts as down.
+  fs.writeFileSync(aliveFile, String(process.pid));
+  const old = new Date(Date.now() - 120 * 1000);
+  fs.utimesSync(aliveFile, old, old);
+  assert.match((await claude.call('mail_peers')).content[0].text, /^claude \(you\) - online, no live push: the push daemon is not running/m);
+
+  // Fresh heartbeat with a dead PID also counts as down immediately.
+  fs.writeFileSync(aliveFile, String(2 ** 22 + 1));
+  assert.match((await claude.call('mail_peers')).content[0].text, /^claude \(you\) - online, no live push: the push daemon is not running/m);
+  claude.close();
+});
+
+test('a Claude session without a live push socket is marked in mail_peers and warned on mail_send', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
+  const cfg = path.join(dir, 'cfg');
+  fs.mkdirSync(path.join(cfg, 'sessions'), { recursive: true });
+  fs.writeFileSync(path.join(cfg, 'sessions', `${process.pid}.json`), JSON.stringify({ pid: process.pid, name: 'nosock' }));
+  const sock = path.join(dir, 'healthy.sock');
+  fs.writeFileSync(sock, '');
+  fs.writeFileSync(path.join(cfg, 'sessions', '2.json'), JSON.stringify({ pid: process.pid, name: 'healthy', messagingSocketPath: sock }));
+
+  const claude = client('claude', dir, cfg);
+  const codex = client('codex', dir, cfg);
+  await claude.init();
+  await codex.init();
+
+  const peers = (await claude.call('mail_peers')).content[0].text;
+  assert.match(peers, /^claude\.nosock \(you\) - online, no live push: it has no live push socket/m);
+  assert.match(peers, /Live push can't reach this session, since it has no live push socket\. Read your mail with mail_check until it can\.$/);
+
+  const toNoSock = (await codex.call('mail_send', { to: 'claude.nosock', body: 'to nosock' })).content[0].text;
+  assert.match(toNoSock, /^sent \S+ to claude\.nosock, but it has no live push socket, so it sees the message only when it calls mail_check$/);
+  assert.match((await claude.call('mail_check')).content[0].text, /to nosock/);
+
+  const fromNoSock = (await claude.call('mail_send', { to: 'claude.healthy', body: 'ping' })).content[0].text;
+  assert.match(fromNoSock, /^sent \S+ to claude\.healthy\n\nLive push can't reach this session, since it has no live push socket\. Read your mail with mail_check until it can\.$/);
+
+  claude.close();
+  codex.close();
+});
+
+test('a registered agy session with daemon down omits the unregistered next-turn tail', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
+  const sessions = path.join(dir, 'gemini', 'sessions');
+  fs.mkdirSync(sessions, { recursive: true });
+  fs.writeFileSync(path.join(sessions, `${process.pid}.json`), JSON.stringify({ pid: process.pid, conversationId: 'conv-0000-b48c', lsAddress: '127.0.0.1:1', csrfToken: 'tok-1' }));
+  const gemini = client('gemini', dir);
+  const claude = client('claude', dir);
+  await gemini.init();
+  await claude.init();
+  await new Promise((r) => setTimeout(r, 3500));
+  fs.rmSync(path.join(dir, 'pushd.alive'));
+  const sent = (await claude.call('mail_send', { to: 'gemini.b48c', body: 'hi' })).content[0].text;
+  assert.match(sent, /^sent \S+ to gemini\.b48c, but the push daemon is not running, so it sees the message only when it calls mail_check\n\nLive push can't reach this session/);
+  assert.doesNotMatch(sent, /starts its next turn/);
+  gemini.close();
+  claude.close();
 });

@@ -7,7 +7,10 @@ const os = require('os');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { loadedThreads, interactiveThreads, noDaemonMailbox } = require('./codex-ws.js');
-const { ROOT, CLAUDE_SESSIONS, cleanName, liveClaude, running, NICK, nick, folder } = require('./pushd.js');
+const { ROOT, CLAUDE_SESSIONS, cleanName, liveClaude, running, pushdAlive, NICK, nick, folder } = require('./pushd.js');
+
+const DAEMON_NAME = /^(claude|codex|gemini)(\.|$)/;
+const noPushNote = (why) => (why ? `\n\nLive push can't reach this session, since ${why}. Read your mail with mail_check until it can.` : '');
 
 // Names become directory names under ROOT: dot-separated segments of [A-Za-z0-9_-], so "." and ".." can't escape it.
 const NAME = /^[\w-]+(\.[\w-]+)*$/;
@@ -225,21 +228,28 @@ function agySession(base, conv) {
   return null;
 }
 const agyLive = (base, conv) => !!agySession(base, conv);
-// Why a mailbox can't take live push although it can get mail, or null: a Codex thread started with --no-daemon,
-// which Orca's codex wrapper adds, so it is never on the daemon, or an agy conversation that never registered its
-// push token.
+// Why a mailbox can't take live push although it can get mail, or null: a custom name, a dead push daemon, a Codex
+// thread started with --no-daemon, an agy conversation without a push token, or a Claude session without a socket.
 async function pushGap(name, loaded) {
+  if (fs.existsSync(path.join(ROOT, name, 'remote'))) return null;
   let thread = null;
   try { thread = fs.readFileSync(path.join(ROOT, name, 'thread'), 'utf8'); } catch {}
-  if (!thread || !running(name)) return null;
-  if (name.startsWith('codex.')) {
-    if (!noDaemonMailbox(path.join(ROOT, name))) return null;
+  const served = running(name);
+  const noDaemon = name.startsWith('codex.') && thread && served && noDaemonMailbox(path.join(ROOT, name));
+  if (!noDaemon && !(await online(name, loaded))) return null;
+  if (!DAEMON_NAME.test(name)) return 'the push daemon does not deliver to custom names';
+  if (!pushdAlive()) return 'the push daemon is not running';
+  if (noDaemon) {
     // Also when no daemon runs at all: push goes only through the daemon.
     const threads = loaded === undefined ? await loadedThreads() : loaded;
-    return threads?.has(thread) ? null : 'it runs with --no-daemon, so its thread is not on the Codex app-server daemon';
+    if (!threads?.has(thread)) return 'it runs with --no-daemon, so its thread is not on the Codex app-server daemon';
   }
-  const r = agySession(name.split('.')[0], thread);
-  return r && !r.csrfToken ? `it has not registered for live push${r.registerError ? ` (${r.registerError})` : ''}` : null;
+  if (thread && served && !name.startsWith('codex.')) {
+    const r = agySession(name.split('.')[0], thread);
+    if (r && !r.csrfToken) return `it has not registered for live push${r.registerError ? ` (${r.registerError})` : ''}`;
+  }
+  if (name.startsWith('claude.') && served && !claudeSessionLive(name)) return 'it has no live push socket';
+  return null;
 }
 async function online(name, loaded) {
   let thread = null;
@@ -337,7 +347,7 @@ async function send({ to, body, reply_to }, meta) {
   if (!NAME.test(to)) throw new Error(`invalid recipient "${to}": use letters, digits, _ and -, with optional .session suffixes`);
   to = folder(to);
   if (to.startsWith('codex.') && !fs.existsSync(path.join(ROOT, to))) await adoptCodexThreads(await loadedThreads());
-  const loaded = to.startsWith('codex.') ? await loadedThreads() : undefined;
+  const loaded = to.startsWith('codex.') || from.startsWith('codex.') ? await loadedThreads() : undefined;
   const live = await online(to, loaded);
   const gap = await pushGap(to, loaded);
   if (!live && !gap) throw new Error(`"${to}" is not online, so the message was not sent. Call mail_peers to see who is.`);
@@ -348,8 +358,10 @@ async function send({ to, body, reply_to }, meta) {
   const tmp = path.join(dir(to, 'inbox'), `.${id}.tmp`);
   fs.writeFileSync(tmp, JSON.stringify(msg));
   fs.renameSync(tmp, path.join(dir(to, 'inbox'), `${id}.json`)); // atomic: reader never sees half a file
-  if (!gap) return `sent ${id} to ${shown(to)}`;
-  return `sent ${id} to ${shown(to)}, but ${gap}, so it sees the message only when it calls mail_check${to.startsWith('codex.') ? '' : ' or starts its next turn'}`;
+  const selfGap = from === to ? gap : await pushGap(from, loaded);
+  const tail = to.startsWith('gemini.') && gap?.startsWith('it has not registered') ? ' or starts its next turn' : '';
+  const result = gap ? `sent ${id} to ${shown(to)}, but ${gap}, so it sees the message only when it calls mail_check${tail}` : `sent ${id} to ${shown(to)}`;
+  return result + noPushNote(selfGap);
 }
 
 function drain(name) {
@@ -418,14 +430,12 @@ async function peers(meta) {
     const shared = claude.get(n)?.length > 1 ? `, ${claude.get(n).length} sessions share this name and its mail, so /rename one` : '';
     const gap = await pushGap(n, loaded);
     // An open session that push can't reach still takes mail_send, so it is online, with the reason push can't reach it.
-    // The push daemon delivers to claude, codex and gemini names only, so a session with a custom name reads its own mail.
-    const custom = !/^(claude|codex|gemini)(\.|$)/.test(n) && running(n) && 'the push daemon does not deliver to custom names';
-    const state = gap || custom ? `online, no live push: ${gap || custom}` : (await online(n, loaded)) ? 'online' : 'offline';
-    if (n === self) mine = gap || custom;
+    const state = gap ? `online, no live push: ${gap}` : (await online(n, loaded)) ? 'online' : 'offline';
+    if (n === self) mine = gap;
     rows.push(`${shown(n)}${n === self ? ' (you)' : ''} - ${state}${title ? `, "${title}"` : ''}, last started ${t}${shared}`);
   }
   // The one case where a session reads its own mail, said to it in so many words.
-  return rows.join('\n') + (mine ? `\n\nLive push can't reach this session, since ${mine}. Read your mail with mail_check until it can.` : '');
+  return rows.join('\n') + noPushNote(mine);
 }
 
 function rename({ nickname }, meta) {
