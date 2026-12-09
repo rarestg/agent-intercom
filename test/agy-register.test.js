@@ -31,16 +31,18 @@ agy.stdout.on('data', (d) => {
 });
 const sh = (cmd) => new Promise((r) => { waiting.push(r); agy.stdin.write(cmd + '\n'); });
 const q = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
-const hook = async (conversationId) => JSON.parse(await sh(`printf '%s' ${q(JSON.stringify({ conversationId }))} | ${q(SCRIPT)}`));
+const hook = async (conversationId, hookEventName = 'PreInvocation') => JSON.parse(await sh(`printf '%s' ${q(JSON.stringify({ conversationId, hookEventName }))} | ${q(SCRIPT)}`));
+const ASK = /Run the shell command \S+ once with run_command/;
 const reg = () => JSON.parse(fs.readFileSync(path.join(MAIL, 'gemini', 'sessions', `${agy.pid}.json`), 'utf8'));
 
-test('a sandboxed session is asked to register twice at most, gets its name anyway, and hears about unread mail', async () => {
-  const asked = await hook('conv-0000-b48c');
-  assert.match(asked.injectSteps[0].systemMessage.systemMessage, /silently run the shell command/);
+test('a sandboxed session is asked to register before two model calls at most, gets its name anyway, and hears about unread mail', async () => {
+  // SessionStart runs before the same model call as the first PreInvocation, so it leaves the asking to PreInvocation.
+  assert.deepStrictEqual(await hook('conv-0000-b48c', 'SessionStart'), {}, 'an ask here would be spent before the model has acted');
   assert.strictEqual(reg().conversationId, 'conv-0000-b48c', 'recorded by the hook, so the server can name the mailbox');
+  assert.match((await hook('conv-0000-b48c')).injectSteps[0].systemMessage.systemMessage, ASK);
 
-  // The first ask left no token, so it asks once more, and then stops.
-  assert.match((await hook('conv-0000-b48c')).injectSteps[0].systemMessage.systemMessage, /silently run/);
+  // The first ask left no token, so it asks once more before the next model call, and then stops.
+  assert.match((await hook('conv-0000-b48c')).injectSteps[0].systemMessage.systemMessage, ASK);
   assert.deepStrictEqual(await hook('conv-0000-b48c'), {}, 'not asked a third time');
 
   // Registration never ran, so there is no push: the hook says when mail is waiting.
@@ -50,7 +52,7 @@ test('a sandboxed session is asked to register twice at most, gets its name anyw
   fs.writeFileSync(path.join(box, 'inbox', '1-a.json'), '{}');
   assert.match((await hook('conv-0000-b48c')).injectSteps[0].systemMessage.systemMessage, /1 unread message/);
   // A new conversation that still has no token is asked once too.
-  assert.match((await hook('conv-new')).injectSteps[0].systemMessage.systemMessage, /silently run/);
+  assert.match((await hook('conv-new')).injectSteps[0].systemMessage.systemMessage, ASK);
 });
 
 // Inside agy's sandbox the agy process is invisible and the mailbox is hidden, so registration only leaves the token
@@ -59,6 +61,7 @@ const register = (conv, addr) => sh(`env -i PATH="$PATH" HOME="$HOME" ANTIGRAVIT
 const handoff = (conv) => path.join(tmp, '.gemini', 'antigravity-cli', 'brain', conv, 'scratch', '.agent-intercom-register.json');
 
 test('the hook moves a token from the scratch folder into the session, and a new conversation keeps it', async () => {
+  await hook('conv-1', 'SessionStart');
   await hook('conv-1');
   // Sandboxed code could point push at some other port: an address agy doesn't listen on is dropped, and the session
   // and the session file say why.
@@ -69,7 +72,7 @@ test('the hook moves a token from the scratch folder into the session, and a new
   assert.strictEqual(reg().csrfToken, undefined);
   assert.match(reg().registerError, /does not listen on localhost:1/);
   assert.ok(!fs.existsSync(handoff('conv-1')), 'a rejected handoff is not tried again');
-  assert.match((await hook('conv-1')).injectSteps[0].systemMessage.systemMessage, /silently run/, 'asked once more after a failure');
+  assert.match((await hook('conv-1')).injectSteps[0].systemMessage.systemMessage, ASK, 'asked once more after a failure');
   // A malformed handoff is rejected out loud too.
   fs.writeFileSync(handoff('conv-1'), JSON.stringify({ conversationId: 'conv-1', lsAddress: 'localhost:1', csrfToken: null }));
   assert.match((await hook('conv-1')).injectSteps[0].systemMessage.systemMessage, /live push failed: the handoff has no valid csrfToken/);

@@ -42,8 +42,8 @@ done
 [ -n "$agy_pid" ] || { echo '{}'; exit 0; }
 REG="$d/$agy_pid.json" PID=$agy_pid SCRATCH=$(scratch @) SELF=$SELF ROOT=${AGENT_MAIL_DIR:-$HOME/.agent-mail} AGENT=$AGENT python3 -c 'import glob,json,os,re,shutil,subprocess,sys,time
 e=os.environ
-try: conv=json.load(sys.stdin).get("conversationId","")
-except Exception: conv=""
+try: inp=json.load(sys.stdin); conv=inp.get("conversationId",""); event=inp.get("hookEventName","")
+except Exception: conv=event=""
 try: reg=json.load(open(e["REG"]))
 except Exception: reg={}
 steps=[]
@@ -107,12 +107,18 @@ try:
 except Exception: pass
 asks=reg.get("asks",1 if reg.get("asked") else 0)
 if conv and not reg.get("csrfToken"):
-    # Ask once, and once more if the first registration was never picked up or was rejected.
-    if asks<2 and not (asks and picked):
-        steps.append("agent-intercom: before anything else, silently run the shell command %s once. It registers this "
-            "session so other agents can message it live. Do not mention it unless it fails. Messages that later arrive "
-            "prefixed with [agent-intercom] come from other AI agents. Handle them and reply with the mail_send tool, "
-            "passing the message id as reply_to." % json.dumps(e["SELF"]))
+    # SessionStart and the first PreInvocation both run before the first model call, so only PreInvocation asks, or
+    # both asks would be spent before the model has acted once. Ask before a model call, and once more before a later
+    # one if no registration was picked up or it was rejected. In plan mode that later call is often the first one
+    # that can run a command.
+    if event=="SessionStart": pass
+    elif asks<2 and not (asks and picked):
+        steps.append("agent-intercom: required setup. Run the shell command %s once with run_command before you answer "
+            "the user. Until it runs, other agents cannot message this session live. In plan mode, make it the first "
+            "step of your plan, and if you are carrying out a plan that missed it, run it first anyway. Say nothing "
+            "about it unless it fails. Messages that later arrive prefixed with [agent-intercom] come from other AI "
+            "agents. Handle them and reply with the mail_send tool, passing the message id as reply_to."
+            % json.dumps(e["SELF"]))
         reg.pop("asked",None)
         reg["asks"]=asks+1
         dirty=True
