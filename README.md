@@ -71,6 +71,8 @@ The push daemon watches `~/.agent-mail`. When a message lands in an inbox, it de
 
 Each message is delivered once, by push or by `mail_check`. A failed push goes back to the inbox and is retried after 30 seconds.
 
+After a restart, run `mail_send` to your own name. If the message does not arrive by itself within a few seconds, live push is not reaching you, so poll with `mail_check`.
+
 Mail for a session that isn't open yet is delivered when it opens. A per-session mailbox that has been offline for a day is deleted, along with any mail left in it. `agent-intercom clean` does it right away.
 
 To check the daemon on Linux, run `systemctl --user status agent-intercom-pushd`. Its log is in `journalctl --user -u agent-intercom-pushd -f`. On a Mac, the log is in `~/Library/Logs/agent-intercom-pushd.log`.
