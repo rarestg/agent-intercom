@@ -90,8 +90,6 @@ function daemonSocks() {
   return socks.sort((a, b) => locked(b) - locked(a)).map((x) => path.join(d, x));
 }
 
-const daemonSock = () => daemonSocks()[0];
-
 // One JSON-RPC session. Every call settles: with the reply, on a timeout, or when the connection drops.
 // Without an explicit sock, each candidate socket is tried until one completes initialize.
 async function session({ sock, timeoutMs = 15000 } = {}) {
@@ -179,4 +177,4 @@ function noDaemonMailbox(dir) {
   });
 }
 
-module.exports = { connect, daemonSock, daemonSocks, session, loadedThreads, interactive, interactiveThreads, noDaemonMailbox };
+module.exports = { connect, daemonSocks, session, loadedThreads, interactive, interactiveThreads, noDaemonMailbox };

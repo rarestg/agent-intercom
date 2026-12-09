@@ -1,0 +1,14 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
+  "files": { "includes": ["*.js", "test/*.js"] },
+  "formatter": { "enabled": false },
+  "assist": { "enabled": false },
+  "linter": {
+    "rules": {
+      "preset": "recommended",
+      "correctness": { "noUndeclaredVariables": "error", "noUnusedVariables": "error" },
+      "style": { "useNodejsImportProtocol": "off", "useTemplate": "off" },
+      "suspicious": { "noAssignInExpressions": "off" }
+    }
+  }
+}

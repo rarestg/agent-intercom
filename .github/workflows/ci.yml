@@ -20,9 +20,10 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm test
+      - name: Lint
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 22
+        run: npm run lint
       - name: Shell scripts parse
         run: |
           sh -n agy-register.sh
           bash -n bridge.sh
-      - name: Package contents
-        run: npm pack --dry-run

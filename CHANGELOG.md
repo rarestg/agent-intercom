@@ -5,6 +5,7 @@ All notable changes to this project. Versions follow [semver](https://semver.org
 ## [Unreleased]
 
 ### Added
+- Lint with Biome on `npm run lint` and in CI, with zero installed dependencies.
 - Nicknames. A session takes one with the new `mail_rename` tool, for example when told "register on intercom as builder-3", and `codex.4f2a` then shows as `codex.4f2a.builder-3` in `mail_peers`, in message headers and in `agent-intercom list`. The mailbox folder keeps its name, so nothing moves when a nickname changes. Mail reaches the session with or without its current nickname, and replies go to the folder name. A Claude Code `/rename` carries the nickname over. A plain or custom mailbox such as `codex` or `claude-api` takes no nickname.
 - The `9-agent-team` skill. Run it in the liaison's session to seat a project team of up to nine sessions, start each seat and step back. It works with fewer sessions and points to `team` for the build lane.
 
@@ -20,6 +21,9 @@ All notable changes to this project. Versions follow [semver](https://semver.org
 - The push daemon's "no live session" log line says why, for example an agy conversation without a push token or a Codex thread that isn't on the daemon.
 - A Codex session started with `--no-daemon`, which Orca's codex wrapper adds, now takes `mail_send` instead of refusing it. The sender is told it arrives only through `mail_check`, `mail_peers` shows "no live push" with the reason, and `agent-intercom list` shows it as online with `--no-daemon`. Cleanup keeps its mailbox. The README says how to launch Codex in Orca so push reaches it.
 - `mail_peers` and `mail_send` also say when an agy conversation is open but not registered for push.
+
+### Removed
+- Upstream publishing workflow and registry metadata, the npm pack CI step, the Claude Code plugin bundle and CLI serve command, unused GitHub community templates, unused artwork and demo media, and the stale groups and agent-authoring docs.
 
 ## [0.2.6] - 2026-11-23
 

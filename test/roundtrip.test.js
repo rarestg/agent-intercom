@@ -337,7 +337,7 @@ test('a Codex session started with --no-daemon takes mail, and peers and senders
   // agent-intercom list shows it too, and as live, so clean leaves its unread mail alone.
   await claude.call('mail_send', { to: 'codex.beef', body: 'unread' });
   // Not spawnSync: the fake daemon in this process has to answer the CLI.
-  const cli = (cmd) => new Promise((r) => execFile('node', [path.join(__dirname, '..', 'cli.js'), cmd], { env: { ...process.env, ...env, AGENT_MAIL_DIR: dir } }, (e, out) => r(out)));
+  const cli = (cmd) => new Promise((r) => execFile('node', [path.join(__dirname, '..', 'cli.js'), cmd], { env: { ...process.env, ...env, AGENT_MAIL_DIR: dir } }, (_e, out) => r(out)));
   assert.match(await cli('list'), /^codex\.beef\s+online with --no-daemon, so no push/m);
   await cli('clean');
   assert.strictEqual(fs.readdirSync(path.join(dir, 'codex.beef', 'inbox')).filter((f) => f.endsWith('.json')).length, 2, 'the mail from 6eca and this one');
