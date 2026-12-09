@@ -23,7 +23,7 @@ All notable changes to this project. Versions follow [semver](https://semver.org
 - `mail_peers` and `mail_send` also say when an agy conversation is open but not registered for push.
 
 ### Removed
-- Upstream publishing workflows and registry files `.github/workflows/release.yml`, `server.json`, `glama.json` and `mcpName`, the `npm pack` CI step, the Claude Code plugin bundle and `cli.js serve`, unused community templates, unused `docs/assets/` and `docs/media/` artwork, and stale docs `docs/groups.md` and `docs/adding-an-agent.md`.
+- Upstream publishing workflow and registry metadata, the npm pack CI step, the Claude Code plugin bundle and CLI serve command, unused GitHub community templates, unused artwork and demo media, and the stale groups and agent-authoring docs.
 
 ## [0.2.6] - 2026-11-23
 

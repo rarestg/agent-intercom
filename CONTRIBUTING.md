@@ -9,10 +9,10 @@ git clone https://github.com/rarestg/agent-intercom && cd agent-intercom
 npm test
 ```
 
-To try your checkout with real agents, install from it and run the push daemon in the foreground.
+To try your checkout with real agents and one foreground push daemon, use a mailbox with no other push daemon running.
 
 ```bash
-node cli.js install
+node cli.js install --no-push
 node cli.js push run
 ```
 

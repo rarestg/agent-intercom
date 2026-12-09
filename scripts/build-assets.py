@@ -40,11 +40,10 @@ def frame(w, h, body, defs='', radius=24):
 
 
 # ---- animation helper
-def packet(path_id, color, dur, begin, reverse=False):
-    kp = '1;0' if reverse else '0;1'
+def packet(path_id, color, dur, begin):
     # Starts invisible: before `begin` a moving dot would otherwise sit at (0,0).
     return f'''<circle r="6" fill="{color}" opacity="0">
-  <animateMotion dur="{dur}s" begin="{begin}s" repeatCount="indefinite" keyPoints="{kp}" keyTimes="0;1" calcMode="linear"><mpath href="#{path_id}"/></animateMotion>
+  <animateMotion dur="{dur}s" begin="{begin}s" repeatCount="indefinite" keyPoints="0;1" keyTimes="0;1" calcMode="linear"><mpath href="#{path_id}"/></animateMotion>
   <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.1;0.85;1" dur="{dur}s" begin="{begin}s" repeatCount="indefinite"/>
 </circle>'''
 
