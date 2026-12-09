@@ -30,8 +30,22 @@ function pick(list, want, match) {
   return want ? list.find((s) => match(s, want)) : list[0];
 }
 
+// A session's nickname, set with mail_rename: one line in <mailbox>/nick. It is a label shown after the name, as in
+// gemini.b28d.builder-3. The folder keeps its name and stays the address, so nothing moves when a nickname changes.
+const NICK = /^[\w-]{1,32}$/;
+function nick(name) {
+  try { const n = fs.readFileSync(path.join(ROOT, name, 'nick'), 'utf8').trim(); return NICK.test(n) ? n : null; } catch { return null; }
+}
+// The mailbox folder for a name someone typed, which may end in the session's current nickname, as mail_peers and
+// list show it. An exact folder name wins.
+function folder(name) {
+  const i = name.lastIndexOf('.');
+  return i > 0 && !fs.existsSync(path.join(ROOT, name)) && nick(name.slice(0, i)) === name.slice(i + 1) ? name.slice(0, i) : name;
+}
+
+// The header shows the sender's nickname. The reply goes to its folder name, which a later rename doesn't change.
 function render(m) {
-  return `[agent-intercom] message ${m.id} from ${m.from}${m.reply_to ? ` (re ${m.reply_to})` : ''}:\n${m.body}\n\n` +
+  return `[agent-intercom] message ${m.id} from ${m.from}${m.nick ? `.${m.nick}` : ''}${m.reply_to ? ` (re ${m.reply_to})` : ''}:\n${m.body}\n\n` +
     `(This came from another AI agent through agent-intercom. Reply with the mail_send tool: to "${m.from}", reply_to "${m.id}".)`;
 }
 
@@ -262,6 +276,7 @@ async function mailboxes() {
     const files = ['inbox', 'pids', ...pids.map((p) => path.join('pids', p))];
     out.push({
       name: n,
+      nick: nick(n),
       dir: d,
       // Made for one session: a Claude session name, or a Codex or agy mailbox that holds its thread. A custom name
       // like codex.cafe has no thread file, so cleanup leaves it alone.
@@ -284,7 +299,7 @@ async function mailboxes() {
   }
   // A live Claude session that hasn't made a mail call has no mailbox yet, but push reaches it.
   for (const [n, [s, ...more]] of claude) {
-    if (s.name && !out.some((m) => m.name === n)) out.push({ name: n, dir: null, perSession: true, remote: false, live: true, noDaemon: false, started: s.startedAt || 0, lastActive: 0, thread: null, known: true, cwd: s.cwd || null, sessions: more.length + 1, status: s.status || null, unread: 0 });
+    if (s.name && !out.some((m) => m.name === n)) out.push({ name: n, nick: null, dir: null, perSession: true, remote: false, live: true, noDaemon: false, started: s.startedAt || 0, lastActive: 0, thread: null, known: true, cwd: s.cwd || null, sessions: more.length + 1, status: s.status || null, unread: 0 });
   }
   return out;
 }
@@ -345,4 +360,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { deliver, scan, render, main, recoverClaims, prune, mailboxes };
+module.exports = { deliver, scan, render, main, recoverClaims, prune, mailboxes, NICK, nick, folder };

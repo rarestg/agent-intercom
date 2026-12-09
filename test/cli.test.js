@@ -15,6 +15,7 @@ test('list shows mailboxes only, and clean deletes the offline sessions', () => 
   fs.writeFileSync(path.join(dir, 'claude.open', 'pids', String(process.pid)), '');
   fs.writeFileSync(path.join(dir, 'claude-gpu', 'remote'), '');
   fs.writeFileSync(path.join(dir, 'claude.open', 'cwd'), '/home/me/src/my-app');
+  fs.writeFileSync(path.join(dir, 'claude.open', 'nick'), 'lead\n');
   fs.writeFileSync(path.join(dir, 'gemini.4f2a', 'thread'), 'conv-4f2a');
   const old = new Date(Date.now() - 3600 * 1000);
   fs.utimesSync(path.join(dir, 'gemini.4f2a', 'inbox'), old, old); // an hour quiet, so clean takes it
@@ -26,7 +27,7 @@ test('list shows mailboxes only, and clean deletes the offline sessions', () => 
   const out = run('list').stdout;
   fs.rmSync(path.join(dir, 'sessions'), { recursive: true });
   assert.match(out, /^claude\.busy-one +working, started .* api$/m);
-  assert.match(out, /^claude\.open +online, started .* my-app$/m);
+  assert.match(out, /^claude\.open\.lead +online, started .* my-app$/m, 'a nickname is shown after the name');
   assert.match(out, /^gemini\.4f2a +offline for 1h +0$/m);
   assert.match(out, /^claude-gpu +on another machine/m);
   assert.match(out, /^codex +offline for \d+m, kept/m);
@@ -40,6 +41,18 @@ test('watch refuses a name that would leave the mailbox', () => {
   const r = run('watch', '../escape');
   assert.strictEqual(r.status, 1);
   assert.ok(!fs.existsSync(path.join(dir, '..', 'escape')));
+});
+
+test('watch follows a nicknamed name to its folder instead of making a new one', () => {
+  const box = path.join(dir, 'codex.aaaa');
+  fs.mkdirSync(path.join(box, 'inbox'), { recursive: true });
+  fs.writeFileSync(path.join(box, 'nick'), 'scout');
+  fs.writeFileSync(path.join(box, 'inbox', '1-a.json'), JSON.stringify({ from: 'claude', body: 'for the scout' }));
+  // watch runs until it is stopped, so give it a moment and read what it printed.
+  const r = spawnSync('node', [CLI, 'watch', 'codex.aaaa.scout'], { encoding: 'utf8', env: { ...process.env, AGENT_MAIL_DIR: dir }, timeout: 1500 });
+  assert.match(r.stdout, /^new mail for codex\.aaaa from claude: for the scout$/m);
+  assert.ok(!fs.existsSync(path.join(dir, 'codex.aaaa.scout')), 'no folder that would swallow mail sent to the nickname');
+  fs.rmSync(box, { recursive: true });
 });
 
 test('install rejects --only without a valid value instead of installing everything', () => {
