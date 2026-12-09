@@ -19,18 +19,19 @@ const { session, loadedThreads, interactive, noDaemonMailbox } = require('./code
 
 const ROOT = process.env.AGENT_MAIL_DIR || path.join(os.homedir(), '.agent-mail');
 const CLAUDE_SESSIONS = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'sessions');
-const PUSHD_ALIVE = path.join(ROOT, 'pushd.alive');
+const PUSHD_ALIVE = path.join(ROOT, '.pushd.alive');
 const PUSHD_TTL_MS = 60000;
+const DAEMON_NAME = /^(claude|codex|gemini)(\.|$)/;
 const AGY = process.env.AGY_BIN || 'agy';
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 // EPERM means another user's process now has the pid: this user's server is gone.
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-function pushdAlive(now = Date.now()) {
+function pushdAlive() {
   try {
-    if (now - fs.statSync(PUSHD_ALIVE).mtimeMs > PUSHD_TTL_MS) return false;
+    if (Date.now() - fs.statSync(PUSHD_ALIVE).mtimeMs > PUSHD_TTL_MS) return false;
     const pid = Number(fs.readFileSync(PUSHD_ALIVE, 'utf8').trim());
     return Number.isInteger(pid) && pid > 0 && alive(pid);
-  } catch { return false; }
+  } catch (e) { return e.code === 'ENOENT'; }
 }
 const cleanName = (s) => s.replace(/[^\w-]+/g, '-');
 const readPids = (d) => { try { return fs.readdirSync(path.join(d, 'pids')); } catch { return []; } };
@@ -353,7 +354,7 @@ async function prune(now = Date.now()) {
 function main() {
   fs.mkdirSync(ROOT, { recursive: true, mode: 0o700 });
   // A mailbox bridge.sh marked remote belongs to another machine: the bridge carries its mail there.
-  const local = (n) => /^(claude|codex|gemini)(\.|$)/.test(n) && !fs.existsSync(path.join(ROOT, n, 'remote'));
+  const local = (n) => DAEMON_NAME.test(n) && !fs.existsSync(path.join(ROOT, n, 'remote'));
   for (const n of fs.readdirSync(ROOT)) if (local(n)) recoverClaims(n);
   let watcher;
   try {
@@ -375,8 +376,11 @@ function main() {
   // Mail that arrived while the daemon was down, then a slow sweep: it delivers mail that was waiting for a session
   // to open, and catches files the recursive watch can miss in a mailbox created a moment earlier.
   const sweep = () => {
-    fs.writeFileSync(`${PUSHD_ALIVE}.${process.pid}.tmp`, String(process.pid));
-    fs.renameSync(`${PUSHD_ALIVE}.${process.pid}.tmp`, PUSHD_ALIVE);
+    try {
+      const tmp = `${PUSHD_ALIVE}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, String(process.pid));
+      fs.renameSync(tmp, PUSHD_ALIVE);
+    } catch (e) { log(`heartbeat refresh failed: ${e.message}`); }
     for (const f of [...backoff.keys(), ...waiting]) if (!fs.existsSync(f)) { backoff.delete(f); waiting.delete(f); }
     for (const n of fs.readdirSync(ROOT)) if (local(n)) scan(n);
   };
@@ -390,4 +394,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { deliver, scan, render, main, recoverClaims, prune, mailboxes, pushdAlive, ROOT, CLAUDE_SESSIONS, cleanName, liveClaude, running, NICK, nick, folder };
+module.exports = { deliver, scan, render, main, recoverClaims, prune, mailboxes, pushdAlive, DAEMON_NAME, ROOT, CLAUDE_SESSIONS, cleanName, liveClaude, running, NICK, nick, folder };

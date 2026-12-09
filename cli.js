@@ -295,7 +295,7 @@ async function list() {
   const sw = Math.max(5, ...rows.map((m) => state(m).length));
   console.log(`${'NAME'.padEnd(w)}  ${'STATE'.padEnd(sw)}  UNREAD  FOLDER`);
   for (const m of rows) console.log(`${shown(m).padEnd(w)}  ${state(m).padEnd(sw)}  ${String(m.unread).padEnd(6)}  ${m.cwd ? path.basename(m.cwd) : ''}`.trimEnd());
-  if (!require('./pushd.js').pushdAlive()) console.log('\nThe push daemon is not running.');
+  if (!require('./pushd.js').pushdAlive()) console.log('\nThe push daemon is not running, so no mail is pushed. Start it with `agent-intercom push install`.');
 }
 
 // Deletes every offline per-session mailbox now, unread mail included, as prune does after a day. Keeps the plain

@@ -10,7 +10,6 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-cli-'));
 const run = (...args) => spawnSync('node', [CLI, ...args], { encoding: 'utf8', env: { ...process.env, AGENT_MAIL_DIR: dir, CLAUDE_CONFIG_DIR: dir }, timeout: 5000 });
 
 test('list shows mailboxes only, and clean deletes the offline sessions', () => {
-  fs.writeFileSync(path.join(dir, 'pushd.alive'), String(process.pid));
   for (const n of ['gemini.4f2a', 'claude.open', 'claude.nosock', 'codex', 'claude-gpu']) fs.mkdirSync(path.join(dir, n, 'inbox'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'claude.open', 'pids'));
   fs.writeFileSync(path.join(dir, 'claude.open', 'pids', String(process.pid)), '');
@@ -39,8 +38,8 @@ test('list shows mailboxes only, and clean deletes the offline sessions', () => 
   assert.match(out, /^codex +offline for \d+m, kept/m);
   assert.doesNotMatch(out, /^bin /m);
   assert.doesNotMatch(out, /push daemon is not running/);
-  fs.rmSync(path.join(dir, 'pushd.alive'));
-  assert.match(run('list').stdout, /\nThe push daemon is not running\.$/m);
+  fs.writeFileSync(path.join(dir, '.pushd.alive'), String(2 ** 22 + 1));
+  assert.match(run('list').stdout, /\nThe push daemon is not running, so no mail is pushed\. Start it with `agent-intercom push install`\.$/m);
   assert.match(run('clean').stdout, /^deleted gemini\.4f2a, offline for 1h$/m);
   for (const n of ['claude.open', 'claude.nosock', 'codex', 'claude-gpu']) assert.ok(fs.existsSync(path.join(dir, n)), `${n} kept`);
   assert.ok(!fs.existsSync(path.join(dir, 'gemini.4f2a')));
