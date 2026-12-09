@@ -331,9 +331,6 @@ function watch(name) {
 }
 
 switch (cmd) {
-  case 'serve':
-    require('./server.js');
-    break;
   case 'install': {
     const only = opt('--only');
     if (only && !['claude', 'codex', 'gemini'].includes(only)) { console.error('--only takes claude, codex or gemini'); process.exit(1); }
@@ -376,6 +373,5 @@ switch (cmd) {
   push run         run the push daemon in the foreground
   list             every mailbox, online or offline and for how long, with unread counts
   clean            delete the mailboxes of sessions that are offline now
-  watch <name>     print a line per new message (for Claude Code's Monitor)
-  serve            run the MCP server on stdio (what the clients launch)`);
+  watch <name>     print a line per new message (for Claude Code's Monitor)`);
 }

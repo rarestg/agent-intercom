@@ -27,5 +27,3 @@ jobs:
         run: |
           sh -n agy-register.sh
           bash -n bridge.sh
-      - name: Package contents
-        run: npm pack --dry-run

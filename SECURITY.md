@@ -2,7 +2,7 @@
 
 ## Reporting
 
-Please report security problems privately through [GitHub security advisories](https://github.com/iambashar/agent-intercom/security/advisories/new), not in a public issue. Expect a first reply within a week.
+Please report security problems privately through [GitHub security advisories](https://github.com/rarestg/agent-intercom/security/advisories/new), not in a public issue. Expect a first reply within a week.
 
 ## What agent-intercom trusts
 

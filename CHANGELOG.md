@@ -22,6 +22,9 @@ All notable changes to this project. Versions follow [semver](https://semver.org
 - A Codex session started with `--no-daemon`, which Orca's codex wrapper adds, now takes `mail_send` instead of refusing it. The sender is told it arrives only through `mail_check`, `mail_peers` shows "no live push" with the reason, and `agent-intercom list` shows it as online with `--no-daemon`. Cleanup keeps its mailbox. The README says how to launch Codex in Orca so push reaches it.
 - `mail_peers` and `mail_send` also say when an agy conversation is open but not registered for push.
 
+### Removed
+- Upstream publishing workflows and registry files `.github/workflows/release.yml`, `server.json`, `glama.json` and `mcpName`, the `npm pack` CI step, the Claude Code plugin bundle and `cli.js serve`, unused community templates, unused `docs/assets/` and `docs/media/` artwork, and stale docs `docs/groups.md` and `docs/adding-an-agent.md`.
+
 ## [0.2.6] - 2026-11-23
 
 ### Fixed
