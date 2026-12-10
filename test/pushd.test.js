@@ -104,18 +104,21 @@ test('routes by address shape: 8 hex goes by session id only, other claude.<name
   assert.strictEqual(await deliver('claude.deadbeef', hexMiss.file), false);
   assert.ok(fs.existsSync(hexMiss.file));
 
-  // routes.json pin for plain claude matches by session name.
+  // routes.json pin for plain claude matches by session title even if that title is 8 hex chars matching another id.
+  const idMatch = fakeClaude('other', 4, { sessionId: 'sess-deadbeef' });
   const routesFile = path.join(MAIL, 'routes.json');
-  fs.writeFileSync(routesFile, JSON.stringify({ claude: 'a' }));
-  const pinned = drop('claude', 'for pinned a');
+  fs.writeFileSync(routesFile, JSON.stringify({ claude: 'deadbeef' }));
+  const pinned = drop('claude', 'for pinned deadbeef');
   await deliver('claude', pinned.file);
   await settle();
-  assert.match(exact.lines[3]?.message.content || '', /for pinned a/);
+  assert.match(namedHex.lines[1]?.message.content || '', /for pinned deadbeef/);
+  assert.strictEqual(idMatch.lines.length, 0);
   fs.rmSync(routesFile);
 
   exact.close();
   prefix.close();
   namedHex.close();
+  idMatch.close();
 });
 
 test('mail waiting for a session is pushed once the session opens', async () => {

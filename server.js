@@ -161,7 +161,6 @@ function me(meta, polling = false) {
     agyConv = conv;
     return name;
   }
-  if (polling && claudeName) return claudeName; // a mail_check wait stays on the mailbox it started on
   let sid = null;
   let cwd = process.cwd();
   for (const pid of agentAncestors()) {
@@ -361,8 +360,12 @@ const fmt = (msgs) =>
 
 async function check({ wait_seconds = 0 }, meta) {
   const end = Date.now() + Math.min(Number(wait_seconds) || 0, 300) * 1000;
+  let fixed = null;
   for (let pass = 0; ; pass++) {
-    const msgs = drain(me(meta, pass > 0)); // again on each pass, so a rename mid-wait doesn't drain the old name's mail
+    // For Claude, hold the mailbox from pass 0 so a /clear and mail_peers mid-wait cannot move this wait to the new session.
+    const name = fixed || me(meta, pass > 0);
+    if (BASE === 'claude') fixed = name;
+    const msgs = drain(name);
     if (msgs.length || Date.now() >= end) return fmt(msgs);
     await new Promise((r) => setTimeout(r, 400));
   }

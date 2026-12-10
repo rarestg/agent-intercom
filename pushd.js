@@ -73,7 +73,7 @@ function render(m) {
 }
 
 // ---- Claude Code: peer messaging socket ----
-const claudeBox = (id) => (typeof id === 'string' && /^[\w-]+$/.test(id) ? `claude.${id.slice(-8)}` : null);
+const claudeBox = (id) => (typeof id === 'string' && /[0-9a-f]{8}$/i.test(id) ? `claude.${id.slice(-8)}` : null);
 
 function claudeSessions(socketOnly = true) {
   let files = [];
@@ -197,12 +197,12 @@ function agyPush(sess, m) {
 }
 
 // Returns a target with push(), or a string saying why the mailbox has no live session.
-async function target(kind, want) {
+async function target(kind, want, byId = false) {
   if (kind === 'claude') {
     const all = claudeSessions();
-    // 8 hex characters route by session id suffix; any other name matches legacy claude.<name> or routes.json pins.
-    const match = typeof want === 'string' && /^[0-9a-f]{8}$/i.test(want)
-      ? (x, w) => typeof x.sessionId === 'string' && x.sessionId.endsWith(w)
+    // claude.<8 hex> routes by session id via claudeBox; bare claude, routes.json pins and other names match title.
+    const match = byId
+      ? (x, w) => claudeBox(x.sessionId) === w
       : (x, w) => x.name === w || (typeof x.name === 'string' && cleanName(x.name) === w);
     const s = pick(all, want, match);
     return s ? { push: (m) => claudePush(s, m) } : `no live Claude session named ${want || '(any)'}`;
@@ -229,10 +229,11 @@ async function deliver(name, file) {
   // A per-session mailbox names its session's full thread or conversation id, so a short suffix never picks the wrong one.
   let thread = null;
   try { thread = fs.readFileSync(path.join(ROOT, name, 'thread'), 'utf8'); } catch {}
-  const want = thread || rest.join('.') || routes()[name] || routes()[kind];
+  const byId = kind === 'claude' && /^claude\.[0-9a-f]{8}$/i.test(name);
+  const want = byId ? name : thread || rest.join('.') || routes()[name] || routes()[kind];
   const m = readJson(file);
   if (!m) return;
-  const t = await target(kind, want);
+  const t = await target(kind, want, byId);
   if (typeof t === 'string') {
     const why = kind === 'codex' && noDaemonMailbox(path.join(ROOT, name)) ? `Codex thread ${want} runs with --no-daemon, so it is not on the app-server daemon` : t;
     if (!waiting.has(file)) log(`${m.id} -> ${name}: no live session (${why}), left in inbox`);
