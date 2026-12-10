@@ -7,7 +7,7 @@ All notable changes to this project. Versions follow [semver](https://semver.org
 ### Added
 - `mail_send`, `mail_peers` and `agent-intercom list` report when the push daemon is down or a Claude session has no push socket, using a daemon heartbeat in `.pushd.alive`. `mail_send` also reports when sending to a custom name or when push cannot reach the sender's own session.
 - Lint with Biome on `npm run lint` and in CI, with zero installed dependencies.
-- Nicknames. A session takes one with the new `mail_rename` tool, for example when told "register on intercom as builder-3", and `codex.4f2a` then shows as `codex.4f2a.builder-3` in `mail_peers`, in message headers and in `agent-intercom list`. The mailbox folder keeps its name, so nothing moves when a nickname changes. Mail reaches the session with or without its current nickname, and replies go to the folder name. A Claude Code `/rename` carries the nickname over. A plain or custom mailbox such as `codex` or `claude-api` takes no nickname.
+- Nicknames. A session takes one with the new `mail_rename` tool, for example when told "register on intercom as builder-3", and `codex.4f2a` then shows as `codex.4f2a.builder-3` in `mail_peers`, in message headers and in `agent-intercom list`. The mailbox folder keeps its name, so nothing moves when a nickname changes. Mail reaches the session with or without its current nickname, and replies go to the folder name. A plain or custom mailbox such as `codex` or `claude-api` takes no nickname.
 - The `9-agent-team` skill. Run it in the liaison's session to seat a project team of up to nine sessions, start each seat and step back. It works with fewer sessions and points to `team` for the build lane.
 
 ### Fixed
@@ -16,6 +16,7 @@ All notable changes to this project. Versions follow [semver](https://semver.org
 - A rejected agy registration is no longer silent: the hook tells the session why, keeps the reason in the session file as `registerError`, and asks the agent to register once more. A session that never registered is also asked a second time.
 
 ### Changed
+- Claude Code mailboxes are now named by session id, `claude.<last 8 of the session id>`, so restarts and `/rename` keep the same address. `/rename` updates only the session title shown in `mail_peers`, while a new session id such as after `/clear` gets its own mailbox.
 - `mail_peers` ends with one line for a session push can't reach, whatever the reason: why, and to read its mail with `mail_check` until it can. A session with a custom name now counts as one, since the daemon doesn't deliver to custom names.
 - `mail_check` is for sessions push can't reach, and the server instructions, the tool description and the plugin skill now say so in the same words. Don't call it to wait or poll, unless `mail_peers` says push can't reach this session or the user says push is off.
 - The `team` skill puts the roster on every task message, with each member's part or why it sits out, so a member is never left out by accident.

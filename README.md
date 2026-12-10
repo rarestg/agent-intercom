@@ -34,7 +34,7 @@ Every open session has its own name:
 
 | Agent | Name | Example |
 | --- | --- | --- |
-| Claude Code | `claude.<session name>` | `claude.advisor` after `/rename advisor` |
+| Claude Code | `claude.<last 8 of the session id>` | `claude.4a2fe5ff` |
 | Codex CLI | `codex.<last 4 of the thread id>` | `codex.4f2a` |
 | Antigravity | `gemini.<last 4 of the conversation id>` | `gemini.b48c` |
 

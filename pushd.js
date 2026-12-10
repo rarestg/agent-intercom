@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // agent-intercom push daemon: when a message lands in ~/.agent-mail/<name>/inbox, push it straight into the
 // recipient's live session instead of waiting for it to poll mail_check.
-//   claude[.<session-name>]  -> Claude Code peer socket (/tmp/cc-socks/<pid>.sock, same path SendMessage uses)
+//   claude[.<session-id>]     -> Claude Code peer socket (/tmp/cc-socks/<pid>.sock, same path SendMessage uses)
 //   codex[.<thread-id-prefix>] -> codex app-server daemon, turn/start (or turn/steer if a turn is running)
 //   gemini[.<conversation id start or end>] -> agy `agentapi send-message` (sessions self-register via agy-register.sh)
 // No live session -> the file stays in the inbox and the agent reads it with mail_check as before.
@@ -73,20 +73,23 @@ function render(m) {
 }
 
 // ---- Claude Code: peer messaging socket ----
-function claudeSessions() {
+const claudeBox = (id) => (typeof id === 'string' && /^[\w-]+$/.test(id) ? `claude.${id.slice(-8)}` : null);
+
+function claudeSessions(socketOnly = true) {
   let files = [];
   try { files = fs.readdirSync(CLAUDE_SESSIONS); } catch { return []; }
   return files.filter((f) => /^\d+\.json$/.test(f)).map((f) => readJson(path.join(CLAUDE_SESSIONS, f)))
-    .filter((r) => r?.messagingSocketPath && alive(r.pid) && fs.existsSync(r.messagingSocketPath))
-    .map((r) => ({ ...r, t: r.statusUpdatedAt || r.updatedAt || 0 }));
+    .filter((r) => r && alive(r.pid) && (!socketOnly || (r.messagingSocketPath && fs.existsSync(r.messagingSocketPath))))
+    .map((r) => ({ ...r, t: r.statusUpdatedAt || r.updatedAt || 0 }))
+    .sort((a, b) => b.t - a.t);
 }
 
-// The live Claude Code sessions that push can reach, by mailbox name.
-function liveClaude() {
+// The live Claude Code sessions that push can reach (or all live sessions when socketOnly is false), by mailbox name.
+function liveClaude(socketOnly = true) {
   const out = new Map();
-  for (const r of claudeSessions()) {
-    if (typeof r.name !== 'string' || !r.name) continue;
-    const name = `claude.${cleanName(r.name)}`;
+  for (const r of claudeSessions(socketOnly)) {
+    const name = claudeBox(r.sessionId);
+    if (!name) continue;
     out.set(name, [...(out.get(name) || []), r]);
   }
   return out;
@@ -105,7 +108,7 @@ function claudePush(sess, m) {
       done = true;
       clearTimeout(timer);
       c.destroy();
-      err ? reject(err) : resolve(`claude session ${sess.name} (pid ${sess.pid})`);
+      err ? reject(err) : resolve(`claude session ${sess.name || sess.sessionId} (pid ${sess.pid})`);
     };
     const c = net.createConnection({ path: sess.messagingSocketPath }, () => {
       c.write(JSON.stringify({ type: 'auth', token: key.peerToken }) + '\n');
@@ -196,9 +199,12 @@ function agyPush(sess, m) {
 // Returns a target with push(), or a string saying why the mailbox has no live session.
 async function target(kind, want) {
   if (kind === 'claude') {
-    // A session named exactly so wins over one whose id merely starts with the same characters.
     const all = claudeSessions();
-    const s = pick(all, want, (x, w) => x.name === w || (typeof x.name === 'string' && cleanName(x.name) === w)) || pick(all, want, (x, w) => x.sessionId?.startsWith(w));
+    // 8 hex characters route by session id suffix; any other name matches legacy claude.<name> or routes.json pins.
+    const match = typeof want === 'string' && /^[0-9a-f]{8}$/i.test(want)
+      ? (x, w) => typeof x.sessionId === 'string' && x.sessionId.endsWith(w)
+      : (x, w) => x.name === w || (typeof x.name === 'string' && cleanName(x.name) === w);
+    const s = pick(all, want, match);
     return s ? { push: (m) => claudePush(s, m) } : `no live Claude session named ${want || '(any)'}`;
   }
   if (kind === 'codex') return codexTarget(want);
@@ -333,7 +339,7 @@ async function mailboxes() {
   return out;
 }
 
-// Per-session mailboxes (claude.<name>, codex.<id>, gemini.<id>) pile up as sessions close. Delete one, mail and all,
+// Per-session mailboxes (claude.<id>, codex.<id>, gemini.<id>) pile up as sessions close. Delete one, mail and all,
 // once it has been offline for a day by this daemon's hourly checks. The time a mailbox was first seen offline is kept
 // in its offline file, so a restart of this daemon doesn't start the day over. Activity since then starts it over.
 const PRUNE_AFTER_MS = 24 * 3600 * 1000;
@@ -394,4 +400,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { deliver, scan, render, main, recoverClaims, prune, mailboxes, pushdAlive, DAEMON_NAME, ROOT, CLAUDE_SESSIONS, cleanName, liveClaude, running, NICK, nick, folder };
+module.exports = { deliver, scan, render, main, recoverClaims, prune, mailboxes, pushdAlive, DAEMON_NAME, ROOT, CLAUDE_SESSIONS, cleanName, claudeBox, liveClaude, running, NICK, nick, folder };

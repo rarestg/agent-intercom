@@ -67,8 +67,8 @@ test('a pushed message shows the sender\'s nickname and asks for the reply at it
 });
 
 test('pushes mail into a live Claude session over its peer socket', async () => {
-  const a = fakeClaude('alpha', 1);
-  const b = fakeClaude('beta', 2);
+  const a = fakeClaude('alpha', 1, { sessionId: 'sess-0000a1fa' });
+  const b = fakeClaude('beta', 2, { sessionId: 'sess-0000be7a' });
   const m = drop('claude', 'hello claude');
   await deliver('claude', m.file);
   await settle();
@@ -79,39 +79,57 @@ test('pushes mail into a live Claude session over its peer socket', async () => 
   assert.match(b.lines[1].message.content, /\[agent-intercom\] message .* from tester:\nhello claude/);
   assert.ok(fs.existsSync(m.read) && !fs.existsSync(m.file), 'delivered mail moves to read/');
 
-  // claude.<session-name> addresses one session explicitly.
-  const m2 = drop('claude.alpha', 'just alpha');
-  await deliver('claude.alpha', m2.file);
+  // claude.<last 8 hex> addresses one session by sessionId suffix, regardless of its display name.
+  const m2 = drop('claude.0000a1fa', 'just alpha');
+  await deliver('claude.0000a1fa', m2.file);
   await settle();
   assert.match(a.lines[1].message.content, /just alpha/);
   a.close();
   b.close();
 });
 
-test('a session named exactly so wins over a newer one whose id starts the same', async () => {
-  const exact = fakeClaude('a', 1);
-  const prefix = fakeClaude('zeta', 2, { sessionId: `a${crypto.randomUUID().slice(1)}` });
+test('routes by address shape: 8 hex goes by session id only, other claude.<name> and routes.json go by name without id prefixes', async () => {
+  const exact = fakeClaude('a', 1, { sessionId: 'sess-0000a001' });
+  const prefix = fakeClaude('zeta', 2, { sessionId: 'a-prefix-99998888' });
+  // Non-hex-8 name ("a") pushes by session name and ignores sessionId prefix match on zeta.
   const m = drop('claude.a', 'for a');
   await deliver('claude.a', m.file);
   await settle();
   assert.match(exact.lines[1]?.message.content || '', /for a/);
   assert.strictEqual(prefix.lines.length, 0);
+
+  // 8 hex characters match ONLY sessionId ending in them, even if a session is named that 8-hex string.
+  const namedHex = fakeClaude('deadbeef', 3, { sessionId: 'sess-11112222' });
+  const hexMiss = drop('claude.deadbeef', 'wrong target');
+  assert.strictEqual(await deliver('claude.deadbeef', hexMiss.file), false);
+  assert.ok(fs.existsSync(hexMiss.file));
+
+  // routes.json pin for plain claude matches by session name.
+  const routesFile = path.join(MAIL, 'routes.json');
+  fs.writeFileSync(routesFile, JSON.stringify({ claude: 'a' }));
+  const pinned = drop('claude', 'for pinned a');
+  await deliver('claude', pinned.file);
+  await settle();
+  assert.match(exact.lines[3]?.message.content || '', /for pinned a/);
+  fs.rmSync(routesFile);
+
   exact.close();
   prefix.close();
+  namedHex.close();
 });
 
 test('mail waiting for a session is pushed once the session opens', async () => {
-  const m = drop('claude.later', 'waited for you');
-  await scan('claude.later');
+  const m = drop('claude.00001a7e', 'waited for you');
+  await scan('claude.00001a7e');
   assert.ok(fs.existsSync(m.file), 'no session yet: stays in the inbox');
-  const c = fakeClaude('later', 0);
-  await scan('claude.later'); // what the periodic sweep does
+  const c = fakeClaude('later', 0, { sessionId: 'sess-00001a7e' });
+  await scan('claude.00001a7e'); // what the periodic sweep does
   await settle();
   assert.match(c.lines[1].message.content, /waited for you/);
   c.close();
 });
 
-test('claude.<name> reaches a session whose name has characters a mailbox name cannot hold', async () => {
+test('legacy claude.<name> reaches a session whose name has characters a mailbox name cannot hold', async () => {
   const c = fakeClaude('lead dev', 0);
   const m = drop('claude.lead-dev', 'for the lead');
   await deliver('claude.lead-dev', m.file);
@@ -147,9 +165,9 @@ test('an agy session the hook recorded but that never registered its token waits
 });
 
 test('a session that drops the connection is a failed push and the mail stays queued', async () => {
-  const g = fakeClaude('gamma', 0, { hangUp: true });
-  const m = drop('claude.gamma', 'will bounce');
-  await assert.rejects(deliver('claude.gamma', m.file), /closed the connection|ECONNRESET|EPIPE/);
+  const g = fakeClaude('gamma', 0, { hangUp: true, sessionId: 'sess-0000fa00' });
+  const m = drop('claude.0000fa00', 'will bounce');
+  await assert.rejects(deliver('claude.0000fa00', m.file), /closed the connection|ECONNRESET|EPIPE/);
   assert.ok(fs.existsSync(m.file) && !fs.existsSync(m.read) && !fs.existsSync(`${m.file}.pushing`));
   g.close();
 });
@@ -325,8 +343,8 @@ test('deletes per-session mailboxes once they have been offline for a day', asyn
   const quiet = box('claude.closed');
   const served = box('gemini.open', process.pid);
   const shared = box('codex');
-  const s = fakeClaude('still open', 1); // no server of its own, but the session is live
-  const named = box('claude.still-open');
+  const s = fakeClaude('still open', 1, { sessionId: 'sess-abcd1234' }); // no server of its own, but the session is live
+  const named = box('claude.abcd1234');
   const file = path.join(MAIL, 'codex.log');
   fs.writeFileSync(file, 'not a mailbox');
   const far = box('codex.far');

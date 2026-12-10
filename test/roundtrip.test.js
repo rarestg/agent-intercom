@@ -117,70 +117,66 @@ test('mail_peers lists agent folders only', async () => {
   a.close();
 });
 
-test('a claude server takes its session name from the Claude Code registry', async () => {
+test('a claude server names its mailbox by last 8 of session id, shows name as title, keeps address across /rename, and switches on /clear', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
   const cfg = path.join(dir, 'cfg');
   const reg = path.join(cfg, 'sessions', `${process.pid}.json`); // the server's parent is this test process
   fs.mkdirSync(path.dirname(reg), { recursive: true });
-  fs.writeFileSync(reg, JSON.stringify({ pid: process.pid, name: 'advisor' }));
+  const sock = path.join(dir, 'claude.sock');
+  fs.writeFileSync(sock, '');
+  fs.writeFileSync(reg, JSON.stringify({ pid: process.pid, sessionId: 'aaaa1111-0000-4a2fe5ff', name: 'advisor', messagingSocketPath: sock }));
   const claude = client('claude', dir, cfg);
   const codex = client('codex', dir);
   await claude.init();
   await codex.init();
   await codex.call('mail_peers');
 
-  assert.match((await claude.call('mail_peers')).content[0].text, /^claude\.advisor \(you\)/m);
+  assert.match((await claude.call('mail_peers')).content[0].text, /^claude\.4a2fe5ff \(you\) - online, "advisor"/m);
   await claude.call('mail_send', { to: 'codex', body: 'hi' });
-  assert.match((await codex.call('mail_check')).content[0].text, /from claude\.advisor/);
-  await codex.call('mail_send', { to: 'claude.advisor', body: 'back' });
+  assert.match((await codex.call('mail_check')).content[0].text, /from claude\.4a2fe5ff/);
+  await codex.call('mail_send', { to: 'claude.4a2fe5ff', body: 'back' });
   assert.match((await claude.call('mail_check')).content[0].text, /back/);
 
-  // /rename moves the session to a new mailbox, names are cleaned to mailbox-safe characters, and mail still
-  // unread under the old name comes along. So does the session's nickname.
+  // /rename changes only the quoted title in mail_peers; the mailbox, unread mail and nickname stay in place.
   await claude.call('mail_rename', { nickname: 'scout' });
-  await codex.call('mail_send', { to: 'claude.advisor', body: 'sent before the rename' });
-  // Mail already waiting under the new name, e.g. from before a restart, so the new mailbox already exists.
-  fs.mkdirSync(path.join(dir, 'claude.lead-dev', 'inbox'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'claude.lead-dev', 'inbox', '1-early.json'),
-    JSON.stringify({ id: '1-early', from: 'codex', to: 'claude.lead-dev', body: 'sent to the new name early' }));
-  fs.writeFileSync(reg, JSON.stringify({ pid: process.pid, name: 'lead dev' }));
+  await codex.call('mail_send', { to: 'claude.4a2fe5ff', body: 'sent before the rename' });
+  fs.writeFileSync(reg, JSON.stringify({ pid: process.pid, sessionId: 'aaaa1111-0000-4a2fe5ff', name: 'lead dev', messagingSocketPath: sock }));
   const peers = (await claude.call('mail_peers')).content[0].text;
-  assert.match(peers, /^claude\.lead-dev\.scout \(you\)/m);
-  assert.doesNotMatch(peers, /claude\.advisor/);
-  const mail = (await claude.call('mail_check')).content[0].text;
-  assert.match(mail, /sent before the rename/);
-  assert.match(mail, /sent to the new name early/);
-  assert.ok(!fs.existsSync(path.join(dir, 'claude.advisor')), 'old mailbox removed');
+  assert.match(peers, /^claude\.4a2fe5ff\.scout \(you\) - online, "lead dev"/m);
+  assert.match((await claude.call('mail_check')).content[0].text, /sent before the rename/);
 
-  // A registry that can't be read for a moment is not a rename: the session keeps its name and its mail.
-  await codex.call('mail_send', { to: 'claude.lead-dev', body: 'still yours' });
+  // A registry that can't be read for a moment keeps the session id, nickname and mail.
+  await codex.call('mail_send', { to: 'claude.4a2fe5ff', body: 'still yours' });
   fs.rmSync(reg);
-  assert.match((await claude.call('mail_peers')).content[0].text, /^claude\.lead-dev\.scout \(you\)/m);
+  assert.match((await claude.call('mail_peers')).content[0].text, /^claude\.4a2fe5ff\.scout \(you\)/m);
   assert.match((await claude.call('mail_check')).content[0].text, /still yours/);
+
+  // A new session id in the same process (such as /clear) drops pid from old mailbox and opens a new one.
+  await codex.call('mail_send', { to: 'claude.4a2fe5ff', body: 'for old session' });
+  fs.writeFileSync(reg, JSON.stringify({ pid: process.pid, sessionId: 'bbbb2222-0000-99998888', name: 'fresh', messagingSocketPath: sock }));
+  const afterClear = (await claude.call('mail_peers')).content[0].text;
+  assert.match(afterClear, /^claude\.99998888 \(you\) - online, "fresh"/m);
+  assert.match(afterClear, /^claude\.4a2fe5ff\.scout - offline/m);
+  assert.match((await claude.call('mail_check')).content[0].text, /no new messages/);
+  assert.strictEqual(fs.readdirSync(path.join(dir, 'claude.4a2fe5ff', 'inbox')).length, 1);
 
   claude.close();
   codex.close();
 });
 
-test('a rename leaves the old mailbox to another live session that still has the name', async () => {
+test('claude registry skips non-string or empty session ids instead of throwing', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
   const cfg = path.join(dir, 'cfg');
-  const reg = path.join(cfg, 'sessions', `${process.pid}.json`);
-  fs.mkdirSync(path.dirname(reg), { recursive: true });
-  fs.writeFileSync(reg, JSON.stringify({ pid: process.pid, name: 'twin' }));
-  const sock = path.join(dir, 'twin.sock');
+  fs.mkdirSync(path.join(cfg, 'sessions'), { recursive: true });
+  const sock = path.join(dir, 's.sock');
   fs.writeFileSync(sock, '');
-  fs.writeFileSync(path.join(cfg, 'sessions', '2.json'), JSON.stringify({ pid: process.pid, name: 'twin', messagingSocketPath: sock }));
-  const claude = client('claude', dir, cfg);
+  fs.writeFileSync(path.join(cfg, 'sessions', '1.json'), JSON.stringify({ pid: process.pid, sessionId: 12345, name: 'bad', messagingSocketPath: sock }));
+  fs.writeFileSync(path.join(cfg, 'sessions', '2.json'), JSON.stringify({ pid: process.pid, sessionId: 'aaaa1111-0000-11112222', name: 'good', messagingSocketPath: sock }));
   const codex = client('codex', dir, cfg);
-  await claude.init();
   await codex.init();
-  await claude.call('mail_peers');
-  await codex.call('mail_send', { to: 'claude.twin', body: 'for the twin' });
-  fs.writeFileSync(reg, JSON.stringify({ pid: process.pid, name: 'solo' }));
-  assert.match((await claude.call('mail_peers')).content[0].text, /^claude\.solo \(you\)/m);
-  assert.strictEqual(fs.readdirSync(path.join(dir, 'claude.twin', 'inbox')).length, 1, 'the other session keeps its mailbox and mail');
-  claude.close();
+  const peers = (await codex.call('mail_peers')).content[0].text;
+  assert.match(peers, /^claude\.11112222 - online, "good"/m);
+  assert.doesNotMatch(peers, /"bad"/);
   codex.close();
 });
 
@@ -220,18 +216,20 @@ test('a live Claude session without its own server still counts as online', asyn
   fs.mkdirSync(path.join(cfg, 'sessions'), { recursive: true });
   const sock = path.join(dir, 'old-timer.sock'); // push needs the session's socket, so it has to exist
   fs.writeFileSync(sock, '');
-  fs.writeFileSync(path.join(cfg, 'sessions', '1.json'), JSON.stringify({ pid: process.pid, name: 'old-timer', messagingSocketPath: sock }));
+  fs.writeFileSync(path.join(cfg, 'sessions', '1.json'), JSON.stringify({ pid: process.pid, sessionId: 'aaaa1111-000001d1', name: 'old-timer', messagingSocketPath: sock }));
   const codex = client('codex', dir, cfg);
   await codex.init();
-  assert.match((await codex.call('mail_peers')).content[0].text, /^claude\.old-timer - online/m, 'listed before it has a mailbox');
-  fs.writeFileSync(path.join(cfg, 'sessions', '3.json'), JSON.stringify({ pid: process.pid, name: 'old-timer', messagingSocketPath: sock }));
-  assert.match((await codex.call('mail_peers')).content[0].text, /^claude\.old-timer - online.*2 sessions share this name/m);
+  assert.match((await codex.call('mail_peers')).content[0].text, /^claude\.000001d1 - online, "old-timer"/m, 'listed before it has a mailbox');
+  fs.writeFileSync(path.join(cfg, 'sessions', '3.json'), JSON.stringify({ pid: process.pid, sessionId: 'aaaa1111-000001d1', name: 'old-timer', messagingSocketPath: sock }));
+  const shared = (await codex.call('mail_peers')).content[0].text;
+  assert.match(shared, /^claude\.000001d1 - online.*2 sessions share this mailbox and its mail/m);
+  assert.doesNotMatch(shared, /\/rename one/);
   fs.rmSync(path.join(cfg, 'sessions', '3.json'));
-  assert.match((await codex.call('mail_send', { to: 'claude.old-timer', body: 'hi' })).content[0].text, /^sent /);
+  assert.match((await codex.call('mail_send', { to: 'claude.000001d1', body: 'hi' })).content[0].text, /^sent /);
   assert.match((await codex.call('mail_send', { to: 'claude.gone', body: 'hi' })).content[0].text, /not online/);
   // A registry entry whose socket is gone can't take a push.
-  fs.writeFileSync(path.join(cfg, 'sessions', '2.json'), JSON.stringify({ pid: process.pid, name: 'no-socket', messagingSocketPath: path.join(dir, 'missing.sock') }));
-  assert.match((await codex.call('mail_send', { to: 'claude.no-socket', body: 'hi' })).content[0].text, /not online/);
+  fs.writeFileSync(path.join(cfg, 'sessions', '2.json'), JSON.stringify({ pid: process.pid, sessionId: 'aaaa1111-0000n0sk', name: 'no-socket', messagingSocketPath: path.join(dir, 'missing.sock') }));
+  assert.match((await codex.call('mail_send', { to: 'claude.0000n0sk', body: 'hi' })).content[0].text, /not online/);
   codex.close();
 });
 
@@ -541,10 +539,10 @@ test('a Claude session without a live push socket is marked in mail_peers and wa
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
   const cfg = path.join(dir, 'cfg');
   fs.mkdirSync(path.join(cfg, 'sessions'), { recursive: true });
-  fs.writeFileSync(path.join(cfg, 'sessions', `${process.pid}.json`), JSON.stringify({ pid: process.pid, name: 'nosock' }));
+  fs.writeFileSync(path.join(cfg, 'sessions', `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: 'aaaa1111-11112222', name: 'nosock' }));
   const sock = path.join(dir, 'healthy.sock');
   fs.writeFileSync(sock, '');
-  fs.writeFileSync(path.join(cfg, 'sessions', '2.json'), JSON.stringify({ pid: process.pid, name: 'healthy', messagingSocketPath: sock }));
+  fs.writeFileSync(path.join(cfg, 'sessions', '2.json'), JSON.stringify({ pid: process.pid, sessionId: 'bbbb2222-33334444', name: 'healthy', messagingSocketPath: sock }));
 
   const claude = client('claude', dir, cfg);
   const codex = client('codex', dir, cfg);
@@ -552,18 +550,37 @@ test('a Claude session without a live push socket is marked in mail_peers and wa
   await codex.init();
 
   const peers = (await claude.call('mail_peers')).content[0].text;
-  assert.match(peers, /^claude\.nosock \(you\) - online, no live push: it has no live push socket/m);
+  assert.match(peers, /^claude\.11112222 \(you\) - online, no live push: it has no live push socket, "nosock"/m);
+  assert.match(peers, /^claude\.33334444 - online, "healthy"/m);
   assert.match(peers, /Live push can't reach this session, since it has no live push socket\. Read your mail with mail_check until it can\.$/);
 
-  const toNoSock = (await codex.call('mail_send', { to: 'claude.nosock', body: 'to nosock' })).content[0].text;
-  assert.match(toNoSock, /^sent \S+ to claude\.nosock, but it has no live push socket, so it sees the message only when it calls mail_check$/);
+  const toNoSock = (await codex.call('mail_send', { to: 'claude.11112222', body: 'to nosock' })).content[0].text;
+  assert.match(toNoSock, /^sent \S+ to claude\.11112222, but it has no live push socket, so it sees the message only when it calls mail_check$/);
   assert.match((await claude.call('mail_check')).content[0].text, /to nosock/);
 
-  const fromNoSock = (await claude.call('mail_send', { to: 'claude.healthy', body: 'ping' })).content[0].text;
-  assert.match(fromNoSock, /^sent \S+ to claude\.healthy\n\nLive push can't reach this session, since it has no live push socket\. Read your mail with mail_check until it can\.$/);
+  const fromNoSock = (await claude.call('mail_send', { to: 'claude.33334444', body: 'ping' })).content[0].text;
+  assert.match(fromNoSock, /^sent \S+ to claude\.33334444\n\nLive push can't reach this session, since it has no live push socket\. Read your mail with mail_check until it can\.$/);
 
   claude.close();
   codex.close();
+});
+
+test('a waiting mail_check stays on the claude mailbox it started on across /clear', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
+  const cfg = path.join(dir, 'cfg');
+  const reg = path.join(cfg, 'sessions', `${process.pid}.json`);
+  fs.mkdirSync(path.dirname(reg), { recursive: true });
+  fs.writeFileSync(reg, JSON.stringify({ pid: process.pid, sessionId: 'aaaa1111-11111111', name: 'first' }));
+  const claude = client('claude', dir, cfg);
+  await claude.init();
+  const wait = claude.call('mail_check', { wait_seconds: 1 });
+  await new Promise((r) => setTimeout(r, 150));
+  fs.writeFileSync(reg, JSON.stringify({ pid: process.pid, sessionId: 'bbbb2222-22222222', name: 'second' }));
+  fs.mkdirSync(path.join(dir, 'claude.22222222', 'inbox'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'claude.22222222', 'inbox', '1-new.json'), JSON.stringify({ id: '1-new', from: 'codex', to: 'claude.22222222', body: 'for second' }));
+  assert.strictEqual((await wait).content[0].text, 'no new messages');
+  assert.strictEqual(fs.readdirSync(path.join(dir, 'claude.22222222', 'inbox')).length, 1);
+  claude.close();
 });
 
 test('a registered agy session with daemon down omits the unregistered next-turn tail', async () => {

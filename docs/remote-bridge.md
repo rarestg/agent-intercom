@@ -16,6 +16,6 @@ BRIDGE_HOST=gpu-box REMOTE_AGENTS="claude-gpu" ./bridge.sh        # loop
 
 On the remote side, install agent-intercom with a distinct name, for example `agent-intercom install --only claude --claude-name claude-gpu`. Agents on both machines can then `mail_send` to each other by name. The bridge marks each remote agent's local mailbox with a `remote` file, so sending to it works without a session on this machine. A custom name like `claude-gpu` reads its mail with `mail_check`, because live push only handles `claude`, `codex` and `gemini` names.
 
-Replies travel back only to the names in `LOCAL_AGENTS`. A per-session name like `claude.my-session` is a valid entry there, so list each local session the remote agents should be able to answer.
+Replies travel back only to the names in `LOCAL_AGENTS`. A per-session name like `claude.4a2fe5ff` is a valid entry there, so list each local session the remote agents should be able to answer.
 
 Run the bridge on the machine that can SSH to the other one, using key-based auth with no prompts (`BatchMode=yes`). On macOS, a launchd agent with `KeepAlive` keeps it running. Pulled messages land in the local inbox like any other, so the push daemon delivers them too.
