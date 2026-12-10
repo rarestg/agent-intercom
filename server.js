@@ -7,7 +7,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { loadedThreads, interactiveThreads, noDaemonMailbox } = require('./codex-ws.js');
-const { ROOT, CLAUDE_SESSIONS, cleanName, liveClaude, running, pushdAlive, DAEMON_NAME, NICK, nick, folder } = require('./pushd.js');
+const { ROOT, CLAUDE_SESSIONS, claudeBox, liveClaude, running, pushdAlive, DAEMON_NAME, NICK, nick, folder } = require('./pushd.js');
 
 const noPushNote = (why) => (why ? `\n\nLive push can't reach this session, since ${why}. Read your mail with mail_check until it can.` : '');
 
@@ -26,8 +26,8 @@ const ensure = (p) => fs.mkdirSync(p, { recursive: true });
 ensure(ROOT);
 try { fs.chmodSync(ROOT, 0o700); } catch {}
 
-// AGENT_NAME "claude" becomes claude.<session name>, the name /list-agents shows, so every Claude Code session
-// gets its own mailbox and the push daemon can reach it. Re-read on each call so a /rename takes effect.
+// AGENT_NAME "claude" becomes claude.<last 8 of the session id>, so every Claude Code session gets its own
+// mailbox that survives restarts and /rename. Re-read on each call so /clear or a new session id takes a new one.
 // The process ancestry never changes, so walk it once. Which ancestor has a registry file is checked per call.
 let ancestors = null;
 function agentAncestors() {
@@ -161,46 +161,22 @@ function me(meta, polling = false) {
     agyConv = conv;
     return name;
   }
-  let s = null;
+  let sid = null;
   let cwd = process.cwd();
   for (const pid of agentAncestors()) {
     try {
       const r = JSON.parse(fs.readFileSync(path.join(CLAUDE_SESSIONS, `${pid}.json`), 'utf8'));
-      s = r.name;
+      sid = r.sessionId;
       if (r.cwd) cwd = r.cwd;
       break;
     } catch {}
   }
-  // An unreadable registry is not a rename: keep the session name we already have.
-  const name = s && cleanName(s) ? `claude.${cleanName(s)}` : claudeName || BASE;
+  // An unreadable or missing session id keeps the mailbox we already have, or falls back to plain claude.
+  const name = claudeBox(sid) || claudeName || BASE;
+  // A new session id in the same process, such as after /clear: this server no longer serves the previous mailbox.
+  if (claudeName && name !== claudeName) { fs.rmSync(path.join(ROOT, claudeName, 'pids', String(process.pid)), { force: true }); seen.delete(claudeName); }
   register(name, undefined, cwd);
-  if (name !== claudeName) {
-    // After a /rename, move the old mailbox's mail over file by file, then drop the old mailbox if nothing is left in
-    // it, such as a push in flight (.pushing) or a send being written (.tmp).
-    const old = claudeName?.startsWith('claude.') && path.join(ROOT, claudeName);
-    if (old) {
-      fs.rmSync(path.join(old, 'pids', String(process.pid)), { force: true });
-      seen.delete(claudeName);
-    }
-    // Another live session still answering to the old name keeps its mailbox and mail.
-    if (old && !running(claudeName) && !claudeSessionLive(claudeName)) {
-      for (const sub of ['inbox', 'read']) {
-        let files = [];
-        try { files = fs.readdirSync(path.join(old, sub)).filter((f) => f.endsWith('.json')); } catch {}
-        for (const f of files) try { fs.renameSync(path.join(old, sub, f), path.join(dir(name, sub), f)); } catch {}
-      }
-      try { fs.renameSync(path.join(old, 'nick'), path.join(ROOT, name, 'nick')); } catch {} // the nickname goes with the session
-      // Only empty directories are removed, so a message that lands mid-cleanup keeps the old inbox and survives.
-      try {
-        fs.rmdirSync(path.join(old, 'inbox'));
-        fs.rmdirSync(path.join(old, 'read'));
-        for (const f of ['alive', 'cwd', 'offline']) fs.rmSync(path.join(old, f), { force: true });
-        fs.rmdirSync(path.join(old, 'pids'));
-        fs.rmdirSync(old);
-      } catch {}
-    }
-    claudeName = name;
-  }
+  claudeName = name;
   return name;
 }
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => process.exit(0)); // so the exit cleanup runs
@@ -384,8 +360,12 @@ const fmt = (msgs) =>
 
 async function check({ wait_seconds = 0 }, meta) {
   const end = Date.now() + Math.min(Number(wait_seconds) || 0, 300) * 1000;
+  let fixed = null;
   for (let pass = 0; ; pass++) {
-    const msgs = drain(me(meta, pass > 0)); // again on each pass, so a rename mid-wait doesn't drain the old name's mail
+    // For Claude, hold the mailbox from pass 0 so a /clear and mail_peers mid-wait cannot move this wait to the new session.
+    const name = fixed || me(meta, pass > 0);
+    if (BASE === 'claude') fixed = name;
+    const msgs = drain(name);
     if (msgs.length || Date.now() >= end) return fmt(msgs);
     await new Promise((r) => setTimeout(r, 400));
   }
@@ -416,6 +396,7 @@ async function peers(meta) {
   await adoptCodexThreads(loaded);
   // Only agent folders (they have an inbox); skips helpers like bin/.
   const claude = liveClaude();
+  let cNames = null;
   // A live Claude session is listed before it makes a mail call of its own, since push reaches it already.
   const names = new Set([...fs.readdirSync(ROOT, { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(path.join(ROOT, d.name, 'inbox'))).map((d) => d.name), ...claude.keys()]);
   const rows = [];
@@ -426,8 +407,9 @@ async function peers(meta) {
     const t = started ? new Date(started).toISOString() : 'never started';
     let thread = null;
     try { thread = fs.readFileSync(path.join(ROOT, n, 'thread'), 'utf8'); } catch {}
-    const title = thread && (n.startsWith('codex.') ? (titles ||= codexTitles())[thread] : agyTitle(thread));
-    const shared = claude.get(n)?.length > 1 ? `, ${claude.get(n).length} sessions share this name and its mail, so /rename one` : '';
+    const cName = n.startsWith('claude.') ? (claude.get(n)?.[0].name || (running(n) ? (cNames ||= liveClaude(false)).get(n)?.[0].name : null)) : null;
+    const title = typeof cName === 'string' && cName ? cName : thread && (n.startsWith('codex.') ? (titles ||= codexTitles())[thread] : agyTitle(thread));
+    const shared = claude.get(n)?.length > 1 ? `, ${claude.get(n).length} sessions share this mailbox and its mail` : '';
     const gap = await pushGap(n, loaded);
     // An open session that push can't reach still takes mail_send, so it is online, with the reason push can't reach it.
     const state = gap ? `online, no live push: ${gap}` : (await online(n, loaded)) ? 'online' : 'offline';

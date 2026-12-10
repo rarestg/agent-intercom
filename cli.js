@@ -289,7 +289,7 @@ async function list() {
     m.cwd ||= t?.cwd || null;
     m.status = t?.status?.type || null;
   }
-  const state = (m) => (m.remote ? 'on another machine' : m.sessions > 1 ? `online, ${m.sessions} sessions share this name` : m.noDaemon ? `online with --no-daemon, so no push, started ${m.started ? ago(m.started) : '?'} ago` : m.noSocket ? `online, no live push socket, started ${m.started ? ago(m.started) : '?'} ago` : m.live ? `${activity(m.status)}, started ${m.started ? ago(m.started) : '?'} ago` : `offline for ${m.lastActive ? ago(m.lastActive) : '?'}${m.perSession ? '' : ', kept'}`);
+  const state = (m) => (m.remote ? 'on another machine' : m.sessions > 1 ? `online, ${m.sessions} sessions share this mailbox` : m.noDaemon ? `online with --no-daemon, so no push, started ${m.started ? ago(m.started) : '?'} ago` : m.noSocket ? `online, no live push socket, started ${m.started ? ago(m.started) : '?'} ago` : m.live ? `${activity(m.status)}, started ${m.started ? ago(m.started) : '?'} ago` : `offline for ${m.lastActive ? ago(m.lastActive) : '?'}${m.perSession ? '' : ', kept'}`);
   const shown = (m) => (m.nick ? `${m.name}.${m.nick}` : m.name);
   const w = Math.max(4, ...rows.map((m) => shown(m).length));
   const sw = Math.max(5, ...rows.map((m) => state(m).length));

@@ -63,8 +63,9 @@ agy reads hooks at startup, so sessions that were already open when you installe
 
 | Address | Picks |
 | --- | --- |
-| `claude` | `routes.json["claude"]` if set, else the most recently active session |
-| `claude.<name>` | the session with that name (or session id prefix) |
+| `claude` | `routes.json["claude"]` session title if set, else the most recently active session |
+| `claude.<8 hex>` | the session whose id ends with those 8 hex characters |
+| `claude.<name>` | any session with that title |
 | `codex` / `codex.<prefix>` | loaded thread with that id prefix, else the most recently updated |
 | `gemini` / `gemini.<prefix>` | registered conversation with that id prefix, else the most recent |
 
