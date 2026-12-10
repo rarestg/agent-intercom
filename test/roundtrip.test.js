@@ -487,3 +487,146 @@ test('a Codex thread keeps its longer name when the shorter one it collided with
   assert.match(await peers('bbbb2222-1111-beef'), /^codex\.111-beef \(you\)/m);
   codex.close();
 });
+
+test('mail_peers and mail_send ignore a missing daemon marker and report a stale or dead-pid marker', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
+  const claude = client('claude', dir);
+  const codex = client('codex', dir);
+  await claude.init();
+  await codex.init();
+  await codex.call('mail_peers');
+  fs.mkdirSync(path.join(dir, 'claude-gpu', 'inbox'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'claude-gpu', 'remote'), '');
+
+  // Missing .pushd.alive makes no claim, so pre-heartbeat daemons or daemonless setups are not nagged.
+  const baseline = (await claude.call('mail_peers')).content[0].text;
+  assert.match(baseline, /^claude \(you\) - online,/m);
+  assert.doesNotMatch(baseline, /push daemon is not running|Live push can't reach this session/);
+  assert.match((await claude.call('mail_send', { to: 'codex', body: 'baseline' })).content[0].text, /^sent \S+ to codex$/);
+  assert.match((await codex.call('mail_check')).content[0].text, /baseline/);
+
+  // Stale heartbeat (older than 60s) with a live PID counts as down.
+  const aliveFile = path.join(dir, '.pushd.alive');
+  fs.writeFileSync(aliveFile, String(process.pid));
+  const old = new Date(Date.now() - 120 * 1000);
+  fs.utimesSync(aliveFile, old, old);
+  const peers = (await claude.call('mail_peers')).content[0].text;
+  assert.match(peers, /^claude \(you\) - online, no live push: the push daemon is not running/m);
+  assert.match(peers, /^codex - online, no live push: the push daemon is not running/m);
+  assert.match(peers, /^claude-gpu - online,/m);
+  assert.match(peers, /Live push can't reach this session, since the push daemon is not running\. Read your mail with mail_check until it can\.$/);
+
+  const sent = (await claude.call('mail_send', { to: 'codex', body: 'hi' })).content[0].text;
+  assert.match(sent, /^sent \S+ to codex, but the push daemon is not running, so it sees the message only when it calls mail_check\n\nLive push can't reach this session, since the push daemon is not running\. Read your mail with mail_check until it can\.$/);
+  assert.doesNotMatch(sent, /starts its next turn/);
+  assert.match((await codex.call('mail_check')).content[0].text, /hi/);
+
+  const remoteSent = (await claude.call('mail_send', { to: 'claude-gpu', body: 'remote hi' })).content[0].text;
+  assert.match(remoteSent, /^sent \S+ to claude-gpu\n\nLive push can't reach this session, since the push daemon is not running/);
+
+  assert.match((await claude.call('mail_send', { to: 'nobody', body: 'x' })).content[0].text, /"nobody" is not online/);
+  const exited = new Promise((r) => codex.proc.once('exit', r));
+  codex.close();
+  await exited;
+  assert.match((await claude.call('mail_send', { to: 'codex', body: 'late' })).content[0].text, /"codex" is not online/);
+  assert.match((await claude.call('mail_peers')).content[0].text, /^codex - offline/m);
+
+  // Fresh heartbeat with a dead PID also counts as down immediately.
+  fs.writeFileSync(aliveFile, String(2 ** 22 + 1));
+  assert.match((await claude.call('mail_peers')).content[0].text, /^claude \(you\) - online, no live push: the push daemon is not running/m);
+  claude.close();
+});
+
+test('a Claude session without a live push socket is marked in mail_peers and warned on mail_send', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
+  const cfg = path.join(dir, 'cfg');
+  fs.mkdirSync(path.join(cfg, 'sessions'), { recursive: true });
+  fs.writeFileSync(path.join(cfg, 'sessions', `${process.pid}.json`), JSON.stringify({ pid: process.pid, name: 'nosock' }));
+  const sock = path.join(dir, 'healthy.sock');
+  fs.writeFileSync(sock, '');
+  fs.writeFileSync(path.join(cfg, 'sessions', '2.json'), JSON.stringify({ pid: process.pid, name: 'healthy', messagingSocketPath: sock }));
+
+  const claude = client('claude', dir, cfg);
+  const codex = client('codex', dir, cfg);
+  await claude.init();
+  await codex.init();
+
+  const peers = (await claude.call('mail_peers')).content[0].text;
+  assert.match(peers, /^claude\.nosock \(you\) - online, no live push: it has no live push socket/m);
+  assert.match(peers, /Live push can't reach this session, since it has no live push socket\. Read your mail with mail_check until it can\.$/);
+
+  const toNoSock = (await codex.call('mail_send', { to: 'claude.nosock', body: 'to nosock' })).content[0].text;
+  assert.match(toNoSock, /^sent \S+ to claude\.nosock, but it has no live push socket, so it sees the message only when it calls mail_check$/);
+  assert.match((await claude.call('mail_check')).content[0].text, /to nosock/);
+
+  const fromNoSock = (await claude.call('mail_send', { to: 'claude.healthy', body: 'ping' })).content[0].text;
+  assert.match(fromNoSock, /^sent \S+ to claude\.healthy\n\nLive push can't reach this session, since it has no live push socket\. Read your mail with mail_check until it can\.$/);
+
+  claude.close();
+  codex.close();
+});
+
+test('a registered agy session with daemon down omits the unregistered next-turn tail', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
+  const sessions = path.join(dir, 'gemini', 'sessions');
+  fs.mkdirSync(sessions, { recursive: true });
+  fs.writeFileSync(path.join(sessions, `${process.pid}.json`), JSON.stringify({ pid: process.pid, conversationId: 'conv-0000-b48c', lsAddress: '127.0.0.1:1', csrfToken: 'tok-1' }));
+  const gemini = client('gemini', dir);
+  const claude = client('claude', dir);
+  await gemini.init();
+  await claude.init();
+  await gemini.call('mail_peers');
+  fs.writeFileSync(path.join(dir, '.pushd.alive'), String(2 ** 22 + 1));
+  const sent = (await claude.call('mail_send', { to: 'gemini.b48c', body: 'hi' })).content[0].text;
+  assert.match(sent, /^sent \S+ to gemini\.b48c, but the push daemon is not running, so it sees the message only when it calls mail_check\n\nLive push can't reach this session/);
+  assert.doesNotMatch(sent, /starts its next turn/);
+  gemini.close();
+  claude.close();
+});
+
+test('a Codex sender to a non-Codex peer does not wait on loadedThreads', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
+  const daemonDir = path.join(dir, 'daemon');
+  fs.mkdirSync(daemonDir);
+  const queries = [];
+  // Stalled daemon: answers initialize, never answers thread/loaded/list.
+  const daemon = fakeDaemon(path.join(daemonDir, 'd.sock'), (m, c) => {
+    if (m.method === 'initialize') return daemonReply(c, { id: m.id, result: {} });
+    queries.push(m.method);
+  });
+  const env = { CODEX_DAEMON_DIR: daemonDir };
+  const codex = client('codex', dir, dir, env);
+  const noDaemon = client('codex', dir, dir, env, [launcher(dir, 'codex'), '--no-daemon']);
+  const claude = client('claude', dir, dir, env);
+  t.after(() => { codex.close(); noDaemon.close(); claude.close(); daemon.close(); });
+  await Promise.all([codex.init(), noDaemon.init(), claude.init()]);
+  for (const [short, threadId] of [['codex.1111', '01a245d2-0000-70b1-a694-99a84b6d1111'], ['codex.2222', '01a245d2-0000-70b1-a694-99a84b6d2222']]) {
+    fs.mkdirSync(path.join(dir, short), { recursive: true });
+    fs.writeFileSync(path.join(dir, short, 'thread'), threadId);
+    fs.writeFileSync(path.join(dir, short, 'cwd'), '/tmp');
+  }
+  const t0 = Date.now();
+  const r1 = (await codex.call('mail_send', { to: 'claude', body: 'fast' }, { threadId: '01a245d2-0000-70b1-a694-99a84b6d1111' })).content[0].text;
+  const r2 = (await noDaemon.call('mail_send', { to: 'claude', body: 'fast-nd' }, { threadId: '01a245d2-0000-70b1-a694-99a84b6d2222' })).content[0].text;
+  assert.ok(Date.now() - t0 < 1500, 'did not stall waiting on the Codex daemon');
+  assert.deepStrictEqual(queries, []);
+  assert.match(r1, /^sent \S+ to claude$/);
+  assert.match(r2, /^sent \S+ to claude\n\nLive push can't reach this session, since it runs with --no-daemon/);
+});
+
+test('a Codex sender ignores another process no-daemon marker in its own mailbox', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
+  const codex = client('codex', dir);
+  const claude = client('claude', dir);
+  t.after(() => { codex.close(); claude.close(); });
+  await Promise.all([codex.init(), claude.init()]);
+  const tid = '01a245d2-0000-70b1-a694-99a84b6d1111';
+  fs.mkdirSync(path.join(dir, 'codex.1111', 'pids'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'codex.1111', 'thread'), tid);
+  fs.writeFileSync(path.join(dir, 'codex.1111', 'pids', String(process.pid)), 'no-daemon');
+  const toClaude = (await codex.call('mail_send', { to: 'claude', body: 'hi' }, { threadId: tid })).content[0].text;
+  assert.match(toClaude, /^sent \S+ to claude$/);
+  const toSelf = (await codex.call('mail_send', { to: 'codex.1111', body: 'self' }, { threadId: tid })).content[0].text;
+  assert.match(toSelf, /^sent \S+ to codex\.1111, but it runs with --no-daemon/);
+  assert.doesNotMatch(toSelf, /Live push can't reach this session/);
+});

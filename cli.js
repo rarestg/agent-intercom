@@ -289,12 +289,13 @@ async function list() {
     m.cwd ||= t?.cwd || null;
     m.status = t?.status?.type || null;
   }
-  const state = (m) => (m.remote ? 'on another machine' : m.sessions > 1 ? `online, ${m.sessions} sessions share this name` : m.noDaemon ? `online with --no-daemon, so no push, started ${m.started ? ago(m.started) : '?'} ago` : m.live ? `${activity(m.status)}, started ${m.started ? ago(m.started) : '?'} ago` : `offline for ${m.lastActive ? ago(m.lastActive) : '?'}${m.perSession ? '' : ', kept'}`);
+  const state = (m) => (m.remote ? 'on another machine' : m.sessions > 1 ? `online, ${m.sessions} sessions share this name` : m.noDaemon ? `online with --no-daemon, so no push, started ${m.started ? ago(m.started) : '?'} ago` : m.noSocket ? `online, no live push socket, started ${m.started ? ago(m.started) : '?'} ago` : m.live ? `${activity(m.status)}, started ${m.started ? ago(m.started) : '?'} ago` : `offline for ${m.lastActive ? ago(m.lastActive) : '?'}${m.perSession ? '' : ', kept'}`);
   const shown = (m) => (m.nick ? `${m.name}.${m.nick}` : m.name);
   const w = Math.max(4, ...rows.map((m) => shown(m).length));
   const sw = Math.max(5, ...rows.map((m) => state(m).length));
   console.log(`${'NAME'.padEnd(w)}  ${'STATE'.padEnd(sw)}  UNREAD  FOLDER`);
   for (const m of rows) console.log(`${shown(m).padEnd(w)}  ${state(m).padEnd(sw)}  ${String(m.unread).padEnd(6)}  ${m.cwd ? path.basename(m.cwd) : ''}`.trimEnd());
+  if (!require('./pushd.js').pushdAlive()) console.log('\nThe push daemon is not running, so no mail is pushed. Start it with `agent-intercom push install`.');
 }
 
 // Deletes every offline per-session mailbox now, unread mail included, as prune does after a day. Keeps the plain
