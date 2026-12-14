@@ -34,7 +34,7 @@ function keep(base, id, name, auto) {
   const rec = path.join(REGISTERED, `${base}.${id}`);
   const nickFile = path.join(ROOT, name, 'nick');
   let kept = null;
-  try { kept = fs.readFileSync(rec, 'utf8'); } catch {}
+  try { kept = fs.readFileSync(rec, 'utf8').trim(); } catch {}
   if (kept === null && auto) return; // a mailbox from before the record: on it at the session's next mail call
   if (kept === null) { ensure(REGISTERED); fs.writeFileSync(rec, nick(name) || ''); }
   else if (NICK.test(kept) && !fs.existsSync(nickFile)) { fs.writeFileSync(`${nickFile}.${process.pid}.tmp`, kept); fs.renameSync(`${nickFile}.${process.pid}.tmp`, nickFile); }
@@ -174,7 +174,7 @@ function me(meta, polling = false, auto = false) {
     for (const pid of agentAncestors()) {
       try { conv = JSON.parse(fs.readFileSync(agyFile(pid), 'utf8')).conversationId; break; } catch {}
     }
-    if (!/^[\w-]+$/.test(conv || '')) conv = agyConv; // unregistered or unreadable: keep the conversation we have
+    if (typeof conv !== 'string' || !/^[\w-]+$/.test(conv)) conv = agyConv; // unregistered or unreadable: keep the conversation we have
     // A mail call made before the conversation was known took the plain mailbox. That session asked to be on
     // intercom, so it goes on record once its id is known, as if the call came now.
     if (conv && agyName === BASE) auto = false;

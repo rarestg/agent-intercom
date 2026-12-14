@@ -54,7 +54,10 @@ test('a session is asked to register for push once it is on intercom, before two
   assert.match((await hook('conv-0000-b48c')).injectSteps[0].systemMessage.systemMessage, /silently run/);
   assert.deepStrictEqual(await hook('conv-0000-b48c'), {}, 'not asked a third time');
 
-  // Registration never ran, so there is no push: the hook says when mail is waiting.
+  // Registration never ran, so there is no push: the hook says when mail is waiting. A mailbox whose thread file is
+  // not text is passed over.
+  fs.mkdirSync(path.join(MAIL, 'gemini.bad'));
+  fs.writeFileSync(path.join(MAIL, 'gemini.bad', 'thread'), Buffer.from([0xff, 0xfe]));
   const box = path.join(MAIL, 'gemini.b48c');
   fs.mkdirSync(path.join(box, 'inbox'), { recursive: true });
   fs.writeFileSync(path.join(box, 'thread'), 'conv-0000-b48c');

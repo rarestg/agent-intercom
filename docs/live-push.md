@@ -55,7 +55,7 @@ The new turn shows up live in the open TUI.
 
 `agy agentapi send-message <conversationId> <text>` delivers a message into a conversation. It needs the session's language-server address and CSRF token in `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN`. agy exports both only into commands its agent runs (`run_command`), not into hooks or MCP servers.
 
-So `agy-register.sh` is installed as a `SessionStart` + `PreInvocation` hook. Both record the conversation. Once the session is registered on intercom and has no token yet, `PreInvocation` injects a step asking the agent to run the script once from its shell, before two model calls at most. A session that never registers, such as a one-off `agy -p` run, is recorded and asked nothing. Run that way, the script can see the token and writes `~/.agent-mail/gemini/sessions/<agy pid>.json`. The daemon deletes entries whose process has exited.
+So `agy-register.sh` is installed as a `SessionStart` + `PreInvocation` hook. Both record the conversation. Once the session is registered on intercom and has no token yet, `PreInvocation` injects a step asking the agent to run the script once from its shell, before two model calls at most. Run that way, the script can see the token and writes `~/.agent-mail/gemini/sessions/<agy pid>.json`. The daemon deletes entries whose process has exited. A session that never registers, such as a one-off `agy -p` run, is recorded and asked nothing.
 
 agy reads hooks at startup, so sessions that were already open when you installed register only after a restart, or if you ask them to run the script.
 

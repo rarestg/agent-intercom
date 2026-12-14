@@ -468,6 +468,17 @@ test('an agy conversation gets its own mailbox at its first mail call, and not b
 
 const stopped = (c) => new Promise((r) => { c.proc.once('exit', r); c.close(); });
 
+test('a recorded conversation id that is not text does not stop the server', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
+  fs.mkdirSync(path.join(dir, 'gemini', 'sessions'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'gemini', 'sessions', `${process.pid}.json`), JSON.stringify({ pid: process.pid, conversationId: 12345 }));
+  const gemini = client('gemini', dir);
+  const up = await Promise.race([gemini.init(), new Promise((r) => gemini.proc.once('exit', () => r(null)))]);
+  assert.ok(up, 'the server is still running');
+  assert.match((await gemini.call('mail_peers')).content[0].text, /^gemini \(you\)/m);
+  gemini.close();
+});
+
 test('a registered agy conversation resumed in a new process is back with its nickname after its mailbox was deleted', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
   const sessions = path.join(dir, 'gemini', 'sessions');

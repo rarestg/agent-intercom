@@ -95,7 +95,7 @@ def mine():
         for t in glob.glob(os.path.join(e["ROOT"],e["AGENT"]+".*","thread")):
             try:
                 if open(t).read()==conv: boxes.append(os.path.dirname(t))
-            except OSError: pass # a mailbox deleted meanwhile
+            except (OSError, ValueError): pass # a mailbox deleted meanwhile, or a thread file that is not text
     return boxes
 def on():
     if not isinstance(conv,str) or not re.fullmatch(r"[\w-]+",conv): return False
