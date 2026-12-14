@@ -3,7 +3,8 @@
 # with `agy agentapi send-message`. That call needs the session's language-server address and CSRF token,
 # which agy only puts in its run_command environment, not in hook or MCP server environments. Two modes:
 #  - as an agy hook, SessionStart and PreInvocation, outside agy's sandbox: record <agy pid>.json with the
-#    conversation id, and ask the agent, before two model calls at most, to run this script from its shell tool.
+#    conversation id. Once the session is on intercom, ask the agent, before two model calls at most, to run this
+#    script from its shell tool.
 #  - from agy's run_command, ANTIGRAVITY_CSRF_TOKEN set, possibly inside the sandbox where agy's process is
 #    invisible: leave the token in the conversation's scratch folder. The hook moves it into the session file
 #    before the model's next step.
@@ -40,6 +41,8 @@ done
 # enough for the session's mailbox name. SessionStart only records. PreInvocation also asks the agent to run this
 # script for the token, twice at most.
 # Without a token there is no push, so before each turn it tells the agent about unread mail instead.
+# It asks and tells only a session that is on intercom: one that made a mail call, which the server keeps on record
+# and gives a mailbox. Any other, such as a one-off agy -p run, is only recorded.
 [ -n "$agy_pid" ] || { echo '{}'; exit 0; }
 REG="$d/$agy_pid.json" PID=$agy_pid SCRATCH=$(scratch @) SELF=$SELF ROOT=${AGENT_MAIL_DIR:-$HOME/.agent-mail} AGENT=$AGENT python3 -c 'import glob,json,os,re,shutil,subprocess,sys,time
 e=os.environ
@@ -83,6 +86,20 @@ def agy_listens(addr):
     except Exception as x: return "could not run %s: %s" % (os.path.basename(cmd[0]),x)
     if not ok(out): return "agy (pid %s) does not listen on %s" % (e["PID"],addr)
     return None
+# Whether the session is on intercom: its conversation is on record, or owns a mailbox from before there was a record.
+boxes=None
+def mine():
+    global boxes
+    if boxes is None:
+        boxes=[]
+        for t in glob.glob(os.path.join(e["ROOT"],e["AGENT"]+".*","thread")):
+            try:
+                if open(t).read()==conv: boxes.append(os.path.dirname(t))
+            except (OSError, ValueError): pass # a mailbox deleted meanwhile, or a thread file that is not text
+    return boxes
+def on():
+    if not isinstance(conv,str) or not re.fullmatch(r"[\w-]+",conv): return False
+    return os.path.exists(os.path.join(e["ROOT"],".registered",e["AGENT"]+"."+conv)) or bool(mine())
 handoff=e["SCRATCH"].replace("/@/","/%s/" % conv)
 picked=False
 try:
@@ -102,12 +119,12 @@ try:
         else:
             # Keep the reason in the session file, for pushd and agent-intercom list, and say it in the session.
             reg["registerError"]=why
-            steps.append("agent-intercom: registering this session for live push failed: %s. Tell the user. "
+            if on(): steps.append("agent-intercom: registering this session for live push failed: %s. Tell the user. "
                 "Until it is fixed, messages from other agents reach you only through the mail_check tool." % why)
         dirty=True
 except Exception: pass
 asks=reg.get("asks",1 if reg.get("asked") else 0)
-if conv and not reg.get("csrfToken"):
+if not reg.get("csrfToken") and on():
     # Ask once, and once more if the first registration was never picked up or was rejected. SessionStart and the
     # first PreInvocation both run before the first model call, so only PreInvocation asks, or both asks would be
     # spent before the model has acted once.
@@ -121,10 +138,9 @@ if conv and not reg.get("csrfToken"):
         reg["asks"]=asks+1
         dirty=True
     else:
-        for t in glob.glob(os.path.join(e["ROOT"],e["AGENT"]+".*","thread")):
-            if open(t).read()==conv:
-                n=len(glob.glob(os.path.join(os.path.dirname(t),"inbox","*.json")))
-                if n: steps.append("agent-intercom: you have %d unread message(s) from other agents. Call mail_check to read them." % n)
+        for box in mine():
+            n=len(glob.glob(os.path.join(box,"inbox","*.json")))
+            if n: steps.append("agent-intercom: you have %d unread message(s) from other agents. Call mail_check to read them." % n)
 if dirty:
     try:
         open(e["REG"]+".tmp","w").write(json.dumps(reg)); os.replace(e["REG"]+".tmp",e["REG"])

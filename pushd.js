@@ -72,6 +72,13 @@ function render(m) {
     `(This came from another AI agent through agent-intercom. Reply with the mail_send tool: to "${m.from}", reply_to "${m.id}".)`;
 }
 
+// A session is on intercom once it makes a mail call of its own. That is kept as a file named by its make and its
+// session, thread or conversation id, apart from the mailbox, so a session that comes back after its mailbox was
+// deleted gets one again without being told to register twice. Nothing lists, names, nudges or pushes into a session
+// that is not on record. A mailbox its server made before there was a record counts too, until it is deleted.
+const REGISTERED = path.join(ROOT, '.registered');
+const registered = (base, id) => typeof id === 'string' && /^[\w-]+$/.test(id) && fs.existsSync(path.join(REGISTERED, `${base}.${id}`));
+
 // ---- Claude Code: peer messaging socket ----
 const claudeBox = (id) => (typeof id === 'string' && /[0-9a-f]{8}$/i.test(id) ? `claude.${id.slice(-8)}` : null);
 
@@ -84,12 +91,13 @@ function claudeSessions(socketOnly = true) {
     .sort((a, b) => b.t - a.t);
 }
 
-// The live Claude Code sessions that push can reach (or all live sessions when socketOnly is false), by mailbox name.
+// The live Claude Code sessions on intercom that push can reach (or all of them when socketOnly is false), by mailbox
+// name.
 function liveClaude(socketOnly = true) {
   const out = new Map();
   for (const r of claudeSessions(socketOnly)) {
     const name = claudeBox(r.sessionId);
-    if (!name) continue;
+    if (!name || !(registered('claude', r.sessionId) || fs.existsSync(path.join(ROOT, name, 'alive')))) continue;
     out.set(name, [...(out.get(name) || []), r]);
   }
   return out;
@@ -131,7 +139,7 @@ async function codexActiveTurn(s, threadId) {
 }
 
 // Returns a target with push()/close(), or why there is none.
-async function codexTarget(want) {
+async function codexTarget(want, on) {
   let s;
   try { s = await session(); } catch { return 'no Codex app-server daemon is running'; } // nobody to push to
   try {
@@ -142,7 +150,7 @@ async function codexTarget(want) {
       const r = await s.call('thread/read', { threadId: id });
       if (r.error) { log(`codex thread/read ${id} failed: ${r.error.message}`); continue; }
       const t = r.result?.thread;
-      if (interactive(t)) threads.push({ ...t, t: t.updatedAt || 0 });
+      if (interactive(t) && on(t.id)) threads.push({ ...t, t: t.updatedAt || 0 });
     }
     const th = pick(threads, want, (t, w) => t.id.startsWith(w) || t.id.endsWith(w)); // codex.<id start> or codex.<id end>
     // A thread of a session started with --no-daemon (Orca's codex wrapper adds it) is never on the daemon.
@@ -197,20 +205,21 @@ function agyPush(sess, m) {
 }
 
 // Returns a target with push(), or a string saying why the mailbox has no live session.
-async function target(kind, want, byId = false) {
+// own: the mailbox is one Codex or agy session's own and want is that session's full id, so no other session is a
+// candidate. Any other route, a plain name, a pin, a title or a prefix, picks only among sessions on record.
+async function target(kind, want, byId = false, own = false) {
+  const on = (id) => (own ? id === want : registered(kind, id));
   if (kind === 'claude') {
-    const all = claudeSessions();
-    // claude.<8 hex> routes by session id via claudeBox; bare claude, routes.json pins and other names match title.
-    const match = byId
-      ? (x, w) => claudeBox(x.sessionId) === w
-      : (x, w) => x.name === w || (typeof x.name === 'string' && cleanName(x.name) === w);
-    const s = pick(all, want, match);
+    // claude.<8 hex> goes to the session with that id, if it is on intercom. Bare claude, routes.json pins and other
+    // names match the title of a session on record.
+    const s = byId ? liveClaude().get(want)?.[0]
+      : pick(claudeSessions().filter((x) => on(x.sessionId)), want, (x, w) => x.name === w || (typeof x.name === 'string' && cleanName(x.name) === w));
     return s ? { push: (m) => claudePush(s, m) } : `no live Claude session named ${want || '(any)'}`;
   }
-  if (kind === 'codex') return codexTarget(want);
+  if (kind === 'codex') return codexTarget(want, on);
   if (kind === 'gemini') {
     const match = (x, w) => x.conversationId.startsWith(w) || x.conversationId.endsWith(w);
-    const all = agySessions();
+    const all = agySessions().filter((x) => on(x.conversationId));
     const s = pick(all.filter((x) => x.csrfToken), want, match);
     if (s) return { push: (m) => agyPush(s, m) };
     // A session the hook recorded but that never ran the registration has no token, so it can't take a push yet.
@@ -233,7 +242,7 @@ async function deliver(name, file) {
   const want = byId ? name : thread || rest.join('.') || routes()[name] || routes()[kind];
   const m = readJson(file);
   if (!m) return;
-  const t = await target(kind, want, byId);
+  const t = await target(kind, want, byId, !!thread);
   if (typeof t === 'string') {
     const why = kind === 'codex' && noDaemonMailbox(path.join(ROOT, name)) ? `Codex thread ${want} runs with --no-daemon, so it is not on the app-server daemon` : t;
     if (!waiting.has(file)) log(`${m.id} -> ${name}: no live session (${why}), left in inbox`);
@@ -401,4 +410,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { deliver, scan, render, main, recoverClaims, prune, mailboxes, pushdAlive, DAEMON_NAME, ROOT, CLAUDE_SESSIONS, cleanName, claudeBox, liveClaude, running, NICK, nick, folder };
+module.exports = { deliver, scan, render, main, recoverClaims, prune, mailboxes, pushdAlive, DAEMON_NAME, ROOT, CLAUDE_SESSIONS, REGISTERED, registered, cleanName, claudeBox, liveClaude, running, NICK, nick, folder };

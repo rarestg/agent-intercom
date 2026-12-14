@@ -7,7 +7,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { loadedThreads, interactiveThreads, noDaemonMailbox } = require('./codex-ws.js');
-const { ROOT, CLAUDE_SESSIONS, claudeBox, liveClaude, running, pushdAlive, DAEMON_NAME, NICK, nick, folder } = require('./pushd.js');
+const { ROOT, CLAUDE_SESSIONS, REGISTERED, registered, claudeBox, liveClaude, running, pushdAlive, DAEMON_NAME, NICK, nick, folder } = require('./pushd.js');
 
 const noPushNote = (why) => (why ? `\n\nLive push can't reach this session, since ${why}. Read your mail with mail_check until it can.` : '');
 
@@ -25,6 +25,21 @@ const ensure = (p) => fs.mkdirSync(p, { recursive: true });
 // Mail is private to this user: nobody else can list or read anything below ROOT.
 ensure(ROOT);
 try { fs.chmodSync(ROOT, 0o700); } catch {}
+
+// A mail call puts the calling session on record, see registered in pushd.js. The record holds the session's
+// nickname, so a mailbox that is made again for a session on record gets its nickname back.
+const records = new Map(); // mailbox name -> its session's record file, for mail_rename
+function keep(base, id, name, auto) {
+  if (typeof id !== 'string' || !/^[\w-]+$/.test(id)) return;
+  const rec = path.join(REGISTERED, `${base}.${id}`);
+  const nickFile = path.join(ROOT, name, 'nick');
+  let kept = null;
+  try { kept = fs.readFileSync(rec, 'utf8').trim(); } catch {}
+  if (kept === null && auto) return; // a mailbox from before the record: on it at the session's next mail call
+  if (kept === null) { ensure(REGISTERED); fs.writeFileSync(rec, nick(name) || ''); }
+  else if (NICK.test(kept) && !fs.existsSync(nickFile)) { fs.writeFileSync(`${nickFile}.${process.pid}.tmp`, kept); fs.renameSync(`${nickFile}.${process.pid}.tmp`, nickFile); }
+  records.set(name, rec);
+}
 
 // AGENT_NAME "claude" becomes claude.<last 8 of the session id>, so every Claude Code session gets its own
 // mailbox that survives restarts and /rename. Re-read on each call so /clear or a new session id takes a new one.
@@ -66,12 +81,12 @@ function codexNoDaemon() {
 // <base>/sessions/<agy pid>.json, so an agy mailbox is gemini.<last 4 of the conversation id> the same way.
 // A name this id already owns wins, so the id keeps its address when a shorter one frees up.
 // A new name is claimed by creating its folder, which only one process can do, so a mailbox that exists already,
-// such as a custom or bridged one, is never taken over.
-const shortName = (base, id) => {
+// such as a custom or bridged one, is never taken over. Without claim, the answer is null when the id owns no name.
+const shortName = (base, id, claim = true) => {
   const names = [4, 8, id.length].map((n) => `${base}.${id.slice(-n)}`);
   const owner = (name) => { try { return fs.readFileSync(path.join(ROOT, name, 'thread'), 'utf8'); } catch { return null; } };
   const mine = names.find((name) => owner(name) === id);
-  if (mine) return mine;
+  if (mine || !claim) return mine || null;
   for (const name of names) {
     try { fs.mkdirSync(path.join(ROOT, name)); } catch { continue; }
     publishThread(name, id);
@@ -81,6 +96,8 @@ const shortName = (base, id) => {
 };
 
 const seen = new Set(); // mailboxes this server has registered its pid in
+// The timer leaves a mailbox this server holds already alone, so an idle session writes nothing.
+const held = (name) => seen.has(name) && fs.existsSync(path.join(ROOT, name, 'pids', String(process.pid)));
 // Runs on every tool call, so a mailbox the push daemon's cleanup removed comes back on the session's next call.
 function register(name, thread, cwd) {
   ensure(dir(name, 'inbox'));
@@ -110,12 +127,13 @@ function publishThread(name, thread) {
   if (thread && cur !== thread) { fs.writeFileSync(`${owner}.${process.pid}.tmp`, thread); fs.renameSync(`${owner}.${process.pid}.tmp`, owner); }
 }
 
-// The Codex daemon knows every open thread, so give each one its mailbox before it makes a mail call of its own.
+// The Codex daemon knows every open thread, so a thread on record that lost its mailbox gets one again before it makes
+// another mail call.
 async function adoptCodexThreads(loaded) {
   if (!loaded) return;
   const owned = new Set();
   for (const n of fs.readdirSync(ROOT)) if (n.startsWith('codex.')) try { owned.add(fs.readFileSync(path.join(ROOT, n, 'thread'), 'utf8')); } catch {}
-  const fresh = [...loaded].filter((id) => !owned.has(id) && /^[\w-]+$/.test(id));
+  const fresh = [...loaded].filter((id) => !owned.has(id) && registered('codex', id));
   if (!fresh.length) return;
   for (const [id, t] of (await interactiveThreads(fresh)) || []) {
     const name = shortName('codex', id);
@@ -123,6 +141,7 @@ async function adoptCodexThreads(loaded) {
     fs.writeFileSync(path.join(ROOT, name, 'alive'), String(Date.now()));
     publishThread(name, id);
     if (t.cwd) publishCwd(name, t.cwd);
+    keep('codex', id, name, true);
   }
 }
 
@@ -132,7 +151,9 @@ let agyConv = null;
 let claudeName = null;
 let codexName = null;
 // polling: a mail_check wait asking again, which is no sign of the TUI's current thread.
-function me(meta, polling = false) {
+// auto: the server asking by itself, at its start or on its timer, not a mail call. It then only serves a session
+// that is on record or has its mailbox already, and returns null for any other.
+function me(meta, polling = false, auto = false) {
   if (BASE === 'codex' && /^[\w-]+$/.test(meta?.threadId || '')) {
     const name = shortName('codex', meta.threadId);
     // A --no-daemon server belongs to one TUI, which runs one thread at a time: once it moves to another thread, the
@@ -141,6 +162,7 @@ function me(meta, polling = false) {
     if (!polling) codexName = name;
     if (polling && codexNoDaemon() && codexName !== name) return name; // the TUI has moved on: don't reopen this one
     register(name, meta.threadId);
+    keep('codex', meta.threadId, name);
     // One Codex server serves threads from many folders, so the thread's own folder comes from the daemon, once.
     if (!fs.existsSync(path.join(ROOT, name, 'cwd'))) {
       interactiveThreads([meta.threadId]).then((m) => { const t = m?.get(meta.threadId); if (t?.cwd) publishCwd(name, t.cwd); }).catch(() => {});
@@ -152,11 +174,16 @@ function me(meta, polling = false) {
     for (const pid of agentAncestors()) {
       try { conv = JSON.parse(fs.readFileSync(agyFile(pid), 'utf8')).conversationId; break; } catch {}
     }
-    if (!/^[\w-]+$/.test(conv || '')) conv = agyConv; // unregistered or unreadable: keep the conversation we have
-    const name = conv ? shortName(BASE, conv) : BASE;
+    if (typeof conv !== 'string' || !/^[\w-]+$/.test(conv)) conv = agyConv; // unregistered or unreadable: keep the conversation we have
+    // A mail call made before the conversation was known took the plain mailbox. That session asked to be on
+    // intercom, so it goes on record once its id is known, as if the call came now.
+    if (conv && agyName === BASE) auto = false;
+    // Without a conversation, the timer keeps the plain or custom mailbox a mail call took.
+    const on = !auto || (conv ? registered(BASE, conv) || shortName(BASE, conv, false) : agyName);
+    const name = !on ? null : conv ? shortName(BASE, conv) : BASE;
     // A new conversation in the same agy process: this server no longer serves the previous mailbox.
     if (agyName && name !== agyName) { fs.rmSync(path.join(ROOT, agyName, 'pids', String(process.pid)), { force: true }); seen.delete(agyName); }
-    register(name, conv || undefined, process.cwd());
+    if (name && !(auto && held(name))) { register(name, conv || undefined, process.cwd()); keep(BASE, conv, name, auto); }
     agyName = name;
     agyConv = conv;
     return name;
@@ -172,10 +199,13 @@ function me(meta, polling = false) {
     } catch {}
   }
   // An unreadable or missing session id keeps the mailbox we already have, or falls back to plain claude.
-  const name = claudeBox(sid) || claudeName || BASE;
+  const box = claudeBox(sid);
+  if (box && claudeName === BASE) auto = false; // a mail call made before the id was known, as for agy above
+  const on = !auto || (box ? registered('claude', sid) || fs.existsSync(path.join(ROOT, box, 'alive')) : claudeName);
+  const name = on ? box || claudeName || BASE : null;
   // A new session id in the same process, such as after /clear: this server no longer serves the previous mailbox.
   if (claudeName && name !== claudeName) { fs.rmSync(path.join(ROOT, claudeName, 'pids', String(process.pid)), { force: true }); seen.delete(claudeName); }
-  register(name, undefined, cwd);
+  if (name && !(auto && held(name))) { register(name, undefined, cwd); if (box) keep('claude', sid, name, auto); }
   claudeName = name;
   return name;
 }
@@ -239,11 +269,13 @@ async function online(name, loaded) {
   if (fs.existsSync(path.join(ROOT, name, 'remote'))) return true; // bridge.sh forwards it to another machine
   return running(name) || (name.startsWith('claude.') && claudeSessionLive(name));
 }
-// A Codex server learns its thread from the first tool call. An agy server starts before its session registers, so
-// it holds the plain gemini mailbox until a tool call finds the conversation and moves it to gemini.<id>.
-if (BASE !== 'codex') me();
-// An agy session records its conversation at its first prompt. Pick that up without waiting for a mail call.
-if (BASE !== 'claude' && BASE !== 'codex') setInterval(() => { try { me(); } catch {} }, 3000).unref();
+// A session that is on record is served without waiting for a mail call. Its id can come after this server started,
+// as an agy conversation does at its first prompt, or change in the same process, so a timer keeps looking.
+// A Codex server learns its threads from tool calls.
+if (BASE !== 'codex') {
+  me(undefined, false, true);
+  setInterval(() => { try { me(undefined, false, true); } catch {} }, 3000).unref();
+}
 
 const TOOLS = [
   {
@@ -290,17 +322,17 @@ const TOOLS = [
     title: 'List agents on the mailbox',
     description:
       'List every agent name that has a mailbox here, so you know valid recipients for mail_send. ' +
-      'Read-only: it changes nothing. ' +
+      'Like any mail call, it registers this session if it is not registered yet. ' +
       'Returns one line per agent: "<name> - online|offline, last started <ISO time>", with a note when an agent is open but live push cannot reach it. Only online agents can receive mail_send. Your own name is marked "(you)".',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-    annotations: { title: 'List agents on the mailbox', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { title: 'List agents on the mailbox', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: 'mail_rename',
     title: 'Give this session a nickname',
     description:
       'Give this session a nickname, shown after its name. "builder-3" turns codex.4f2a into codex.4f2a.builder-3. ' +
-      'Use it when your user gives this session a name or a role, so they and other agents can tell it apart in mail_peers. ' +
+      'Use it when your user gives this session a name or a role on intercom, so they and other agents can tell it apart in mail_peers. ' +
       'Call it again to change the nickname, or with an empty string to drop it. Mail to the name without the nickname still reaches you. ' +
       'Returns your full name.',
     inputSchema: {
@@ -322,7 +354,8 @@ async function send({ to, body, reply_to }, meta) {
   if (!to || !body) throw new Error('to and body are required');
   if (!NAME.test(to)) throw new Error(`invalid recipient "${to}": use letters, digits, _ and -, with optional .session suffixes`);
   to = folder(to);
-  if (to.startsWith('codex.') && !fs.existsSync(path.join(ROOT, to))) await adoptCodexThreads(await loadedThreads());
+  // A thread that gets its mailbox back here gets its nickname back too, so the name is looked up once more.
+  if (to.startsWith('codex.') && !fs.existsSync(path.join(ROOT, to))) { await adoptCodexThreads(await loadedThreads()); to = folder(to); }
   const loaded = to.startsWith('codex.') ? await loadedThreads() : undefined;
   const live = await online(to, loaded);
   const gap = await pushGap(to, loaded);
@@ -362,9 +395,10 @@ async function check({ wait_seconds = 0 }, meta) {
   const end = Date.now() + Math.min(Number(wait_seconds) || 0, 300) * 1000;
   let fixed = null;
   for (let pass = 0; ; pass++) {
-    // For Claude, hold the mailbox from pass 0 so a /clear and mail_peers mid-wait cannot move this wait to the new session.
+    // But for Codex, whose calls name their thread, hold the mailbox from pass 0, so a wait never follows the session
+    // into a new conversation, which would register it.
     const name = fixed || me(meta, pass > 0);
-    if (BASE === 'claude') fixed = name;
+    if (BASE !== 'codex') fixed = name;
     const msgs = drain(name);
     if (msgs.length || Date.now() >= end) return fmt(msgs);
     await new Promise((r) => setTimeout(r, 400));
@@ -397,7 +431,7 @@ async function peers(meta) {
   // Only agent folders (they have an inbox); skips helpers like bin/.
   const claude = liveClaude();
   let cNames = null;
-  // A live Claude session is listed before it makes a mail call of its own, since push reaches it already.
+  // A live Claude session on record is listed before its server has made its mailbox, since push reaches it already.
   const names = new Set([...fs.readdirSync(ROOT, { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(path.join(ROOT, d.name, 'inbox'))).map((d) => d.name), ...claude.keys()]);
   const rows = [];
   let mine = null; // why push can't reach the caller's own session, if it can't
@@ -425,13 +459,14 @@ function rename({ nickname }, meta) {
   if (typeof nickname !== 'string') throw new Error('nickname is required, either a name or an empty string to remove the one you have');
   if (!name.includes('.')) throw new Error(`"${name}" is not a name of this session's own, so it takes no nickname`);
   const file = path.join(ROOT, name, 'nick');
-  if (!nickname) { fs.rmSync(file, { force: true }); return `you are ${name}, with no nickname`; }
+  if (!nickname) { fs.rmSync(file, { force: true }); if (records.has(name)) fs.writeFileSync(records.get(name), ''); return `you are ${name}, with no nickname`; }
   if (!NICK.test(nickname)) throw new Error('a nickname is 1 to 32 letters, digits, _ or -');
   const full = `${name}.${nickname}`;
   // An exact folder name wins over a nickname, so a nickname that spells another agent's name would never get its mail.
   if (fs.existsSync(path.join(ROOT, full))) throw new Error(`"${full}" is another agent's name, so pick another nickname`);
   fs.writeFileSync(`${file}.${process.pid}.tmp`, nickname); // replaced whole, so a reader never sees it half-written
   fs.renameSync(`${file}.${process.pid}.tmp`, file);
+  if (records.has(name)) fs.writeFileSync(records.get(name), nickname);
   return `you are now ${full}. Mail to ${name} reaches you too.`;
 }
 
@@ -445,8 +480,10 @@ async function handle(req) {
         capabilities: { tools: {} },
         serverInfo: { name: 'agent-intercom', version: require('./package.json').version },
         instructions:
-          'You are on a mailbox shared with other coding agents. Call mail_peers first: it registers this session and marks your own name "(you)". ' +
-          'If your user gives this session a name or a role, call mail_rename with it. ' +
+          'agent-intercom is a mailbox shared with other coding agents. A session joins it with its first mail call and then stays registered, also when it is resumed. ' +
+          'If this session has not joined, make no mail call until your user asks, for example with "register with intercom". ' +
+          'To join, call mail_peers, which also lists the agents and marks your own name "(you)". ' +
+          'Once registered, if your user gives this session a name or a role, call mail_rename with it. ' +
           'Use mail_send to message an agent. Mail is pushed into your session by itself. ' +
           'Don\'t call mail_check to wait for a reply or to poll, unless a mail tool\'s result says push can\'t reach this session or your user says push is off. ' +
           'To test push, for example after a restart, mail_send to your own name. If it doesn\'t arrive by itself within a few seconds, read your mail with mail_check. The other agent sees none of your conversation, so make each message ' +
