@@ -69,7 +69,7 @@ function folder(name) {
 // The header shows the sender's nickname. The reply goes to its folder name, which a later rename doesn't change.
 function render(m) {
   return `[agent-intercom] message ${m.id} from ${m.from}${m.nick ? `.${m.nick}` : ''}${m.reply_to ? ` (re ${m.reply_to})` : ''}:\n${m.body}\n\n` +
-    `(This came from another AI agent through agent-intercom. Reply with the mail_send tool: to "${m.from}", reply_to "${m.id}".)`;
+    `(From another AI agent. Reply with the mail_send tool: to "${m.from}", reply_to "${m.id}".)`;
 }
 
 // A session is on intercom once it makes a mail call of its own. That is kept as a file named by its make and its

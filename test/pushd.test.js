@@ -72,6 +72,7 @@ test('a pushed message shows the sender\'s nickname and asks for the reply at it
   const text = render({ id: '1-a', from: 'codex.4f2a', nick: 'builder-3', body: 'hi' });
   assert.match(text, /^\[agent-intercom\] message 1-a from codex\.4f2a\.builder-3:\nhi/);
   assert.match(text, /to "codex\.4f2a", reply_to "1-a"/, 'a reply still arrives after the sender changes its nickname');
+  assert.match(text, /\n\n\(From another AI agent\. Reply with the mail_send tool: /, 'it says who it is from and how to answer');
 });
 
 test('pushes mail into a live Claude session over its peer socket', async () => {
