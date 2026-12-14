@@ -434,7 +434,7 @@ test('deletes per-session mailboxes once they have been offline for a day', asyn
 });
 
 test('a Codex thread mailbox is deleted a day after the daemon unloads the thread, though the shared server runs', async () => {
-  await withCodex({ 'thread/loaded/list': () => ({ result: { data: ['thr-open'] } }) }, async () => {
+  await withCodex({ 'thread/loaded/list': () => ({ result: { data: ['thr-open'] } }), 'thread/read': (p) => ({ result: { thread: { id: p.threadId } } }) }, async () => {
     const box = (name, thread) => {
       const d = path.join(MAIL, name);
       for (const sub of ['inbox', 'read', 'pids']) fs.mkdirSync(path.join(d, sub), { recursive: true });
@@ -446,12 +446,22 @@ test('a Codex thread mailbox is deleted a day after the daemon unloads the threa
     const shut = box('codex.shut', 'thr-shut');
     const adopted = box('codex.adopted', 'thr-open'); // listed by the daemon before it ever ran a server
     fs.rmSync(path.join(adopted, 'pids', String(process.pid)));
+    // Sessions on their own server, never on the daemon, but open while their server runs.
+    const tui = box('codex.tui', 'thr-tui');
+    fs.writeFileSync(path.join(tui, 'pids', String(process.pid)), 'no-daemon');
+    const desk = box('codex.desk', 'thr-desk');
+    fs.writeFileSync(path.join(desk, 'pids', String(process.pid)), 'own-server');
     const now = Date.now();
     await prune(now);
     await prune(now + 25 * 3600 * 1000);
     assert.ok(fs.existsSync(open), 'loaded thread: kept');
     assert.ok(fs.existsSync(adopted), 'loaded thread with no server yet: kept');
     assert.ok(!fs.existsSync(shut), 'unloaded for a day: deleted');
+    assert.ok(fs.existsSync(tui) && fs.existsSync(desk), 'own-server session: kept');
+    // Push can't reach a desktop app thread, so its mail waits in the inbox for mail_check, and doesn't go to another thread.
+    const m = drop('codex.desk', 'for mail_check');
+    assert.strictEqual(await deliver('codex.desk', m.file), false);
+    assert.ok(fs.existsSync(m.file) && !fs.existsSync(m.read));
   });
 });
 

@@ -41,7 +41,7 @@ Pushes go through the session's [inbound controls](https://code.claude.com/docs/
 
 ## Codex CLI
 
-By default, the Codex TUI runs on a shared local app-server daemon. `codex --no-daemon` opts out, and those sessions can't be reached. The daemon listens on `/tmp/codex-daemon-<uid>/<hash>` and speaks JSON-RPC over a WebSocket on that Unix socket. `codex-ws.js` is a dependency-free client for it. The daemon:
+By default, the Codex TUI runs on a shared local app-server daemon. `codex --no-daemon` opts out, and those sessions can't be reached. Neither can a session in the ChatGPT desktop app, which hosts its own app-server on stdio. The daemon listens on `/tmp/codex-daemon-<uid>/<hash>` and speaks JSON-RPC over a WebSocket on that Unix socket. `codex-ws.js` is a dependency-free client for it. The daemon:
 
 1. connects to the socket that has a `<hash>.lock` file next to it, and tries the others if that fails (helper processes can leave sockets there that close every connection);
 2. calls `initialize`, then sends `initialized`;

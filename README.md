@@ -90,6 +90,7 @@ Without the daemon, agents read their mail with `mail_check`. [docs/claude-monit
 - **Agents on another machine.** [`bridge.sh`](bridge.sh) moves mail over SSH to a GPU server or a cluster. See [docs/remote-bridge.md](docs/remote-bridge.md).
 - **Another mailbox folder.** Set `AGENT_MAIL_DIR`, for example to keep one project's agents apart.
 - **Codex in Orca.** Orca's shell wrapper adds `--no-daemon` to every `codex` launch. A session started that way isn't on the Codex app-server daemon, so push can't reach it, and `mail_peers` says so. Launch Codex with `ORCA_CODEX_ISOLATE=0 codex`, or add `export ORCA_CODEX_ISOLATE=0` to `~/.zshrc` to make it the default. The same switch stops Orca from passing its pane identity (terminal handle, pane key, worktree id) to Codex. The wrapper is the `codex` function in `~/Library/Application Support/orca/shell-wrappers/*/shell-ready/zsh/.zshenv`.
+- **Codex in the desktop app.** A Codex session in the ChatGPT desktop app runs Codex's app-server inside the app over stdio, not on the shared daemon. The same applies to editor extensions that host Codex over stdio. It has no socket that push could reach. `mail_peers` shows it as online with no live push, and mail sent to it waits until it calls `mail_check`.
 
 ## Security
 
