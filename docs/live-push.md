@@ -57,7 +57,7 @@ The new turn shows up live in the open TUI.
 
 So `agy-register.sh` is installed as a `SessionStart` + `PreInvocation` hook. Both record the conversation. Once the session is registered on intercom and has no token yet, `PreInvocation` injects a step asking the agent to run the script once from its shell, before two model calls at most. Run that way, the script can see the token and leaves it in the conversation's scratch folder. The hook moves it into `~/.agent-mail/gemini/sessions/<agy pid>.json` before the model's next step. The daemon deletes entries whose process has exited. A session that never registers, such as a one-off `agy -p` run, is recorded and asked nothing.
 
-agy reads hooks at startup, so sessions that were already open when you installed register only after a restart, or if you ask them to run the script.
+agy reads hooks at startup, so sessions that were already open when you installed register only after a restart.
 
 ## Routing
 
