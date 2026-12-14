@@ -18,12 +18,17 @@ test('list shows mailboxes only, and clean deletes the offline sessions', () => 
   fs.writeFileSync(path.join(dir, 'claude-gpu', 'remote'), '');
   fs.writeFileSync(path.join(dir, 'claude.00004a11', 'cwd'), '/home/me/src/my-app');
   fs.writeFileSync(path.join(dir, 'claude.00004a11', 'nick'), 'lead\n');
+  fs.writeFileSync(path.join(dir, 'claude.00004a11', 'alive'), String(Date.now())); // its server made it, before there was a record
   fs.writeFileSync(path.join(dir, 'gemini.4f2a', 'thread'), 'conv-4f2a');
   const old = new Date(Date.now() - 3600 * 1000);
   fs.utimesSync(path.join(dir, 'gemini.4f2a', 'inbox'), old, old); // an hour quiet, so clean takes it
   fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
-  // A live Claude session with no mailbox yet, busy by its own registry, plus a socket for claude.00004a11.
+  // A live Claude session on record with no mailbox yet, busy by its own registry, one that never made a mail call,
+  // plus a socket for claude.00004a11.
+  fs.mkdirSync(path.join(dir, '.registered'));
+  fs.writeFileSync(path.join(dir, '.registered', 'claude.sess-000077b1'), '');
   fs.mkdirSync(path.join(dir, 'sessions'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'sessions', '9.json'), JSON.stringify({ pid: process.pid, sessionId: 'sess-0000dead', name: 'stranger', messagingSocketPath: path.join(dir, 'busy.sock') }));
   fs.writeFileSync(path.join(dir, 'busy.sock'), '');
   fs.writeFileSync(path.join(dir, 'open.sock'), '');
   fs.writeFileSync(path.join(dir, 'sessions', '7.json'), JSON.stringify({ pid: process.pid, sessionId: 'sess-000077b1', name: 'busy one', status: 'busy', cwd: '/src/api', messagingSocketPath: path.join(dir, 'busy.sock') }));
@@ -37,12 +42,14 @@ test('list shows mailboxes only, and clean deletes the offline sessions', () => 
   assert.match(out, /^claude-gpu +on another machine/m);
   assert.match(out, /^codex +offline for \d+m, kept/m);
   assert.doesNotMatch(out, /^bin /m);
+  assert.doesNotMatch(out, /0000dead|registered/, 'a session that is not on record is not listed, and neither is the record');
   assert.doesNotMatch(out, /push daemon is not running/);
   fs.writeFileSync(path.join(dir, '.pushd.alive'), String(2 ** 22 + 1));
   assert.match(run('list').stdout, /\nThe push daemon is not running, so no mail is pushed\. Start it with `agent-intercom push install`\.$/m);
   assert.match(run('clean').stdout, /^deleted gemini\.4f2a, offline for 1h$/m);
   for (const n of ['claude.00004a11', 'claude.nosock', 'codex', 'claude-gpu']) assert.ok(fs.existsSync(path.join(dir, n)), `${n} kept`);
   assert.ok(!fs.existsSync(path.join(dir, 'gemini.4f2a')));
+  assert.ok(fs.existsSync(path.join(dir, '.registered', 'claude.sess-000077b1')), 'clean deletes mailboxes, not the record of who registered');
 });
 
 test('watch refuses a name that would leave the mailbox', () => {

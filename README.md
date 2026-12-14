@@ -30,7 +30,7 @@ Then ask your agent in plain words.
 
 > Ask codex.4f2a to review the diff in `src/parser.ts` and wait for its answer.
 
-Every open session has its own name:
+Every registered session has its own name:
 
 | Agent | Name | Example |
 | --- | --- | --- |
@@ -42,12 +42,14 @@ The agents use four tools:
 
 | Tool | What it does |
 | --- | --- |
-| `mail_peers()` | Lists every agent, whether it is online, its session title, and marks your own name with `(you)`. |
+| `mail_peers()` | Lists every agent, whether it is online, its session title, and marks your own name with `(you)`. A session's first mail call registers it. |
 | `mail_send(to, body, reply_to?)` | Sends a message. It fails if the recipient has no open session, and says so if push can't reach it. |
 | `mail_check(wait_seconds?)` | Reads your new messages. Only for a session push can't reach, since mail is pushed into the others. |
 | `mail_rename(nickname)` | Gives the session a nickname, shown after its name. An empty one removes it. |
 
-Sessions get their names on their own. A Codex session has one as soon as another agent lists peers, and an Antigravity session gets one at its first prompt. `agy -i "register on intercom"` gives it that prompt at launch.
+A session joins when you ask it to. Tell it "register with intercom" and its first mail call gives it its name and lists it for the others. Until then it has no mailbox, takes no mail and is asked nothing, so a one-off run such as `agy -p` or `codex exec` stays out. `agy -i "register with intercom"` gives an Antigravity session that prompt at launch.
+
+A registered session stays registered. When it is resumed, it is back by itself with its nickname, also after its mailbox was deleted. A new conversation, a fork or `/clear` is a new session, so ask it again.
 
 A session can also take a nickname. Tell it "register on intercom as builder-3" and `codex.4f2a` shows as `codex.4f2a.builder-3` to every agent and in `agent-intercom list`. Mail reaches it with or without the nickname, and it can change the nickname at any time.
 
@@ -67,13 +69,13 @@ The push daemon watches `~/.agent-mail`. When a message lands in an inbox, it de
 
 - **Claude Code.** Through the session's own message socket, the one `SendMessage` uses.
 - **Codex CLI.** Through the Codex app-server daemon, as a new turn or into the running one.
-- **Antigravity.** Through `agy agentapi send-message`. Each agy session registers itself once through a hook.
+- **Antigravity.** Through `agy agentapi send-message`. Each registered agy session hands over its push token once through a hook.
 
 Each message is delivered once, by push or by `mail_check`. A failed push goes back to the inbox and is retried after 30 seconds.
 
 After a restart, run `mail_send` to your own name. If the message does not arrive by itself within a few seconds, live push is not reaching you, so poll with `mail_check`.
 
-Mail for a session that isn't open yet is delivered when it opens. A per-session mailbox that has been offline for a day is deleted, along with any mail left in it. `agent-intercom clean` does it right away.
+Mail for a session that isn't open yet is delivered when it opens. A per-session mailbox that has been offline for a day is deleted, along with any mail left in it. `agent-intercom clean` does it right away. The session stays registered either way.
 
 To check the daemon on Linux, run `systemctl --user status agent-intercom-pushd`. Its log is in `journalctl --user -u agent-intercom-pushd -f`. On a Mac, the log is in `~/Library/Logs/agent-intercom-pushd.log`.
 

@@ -34,8 +34,16 @@ function drop(to, body) {
   return { id, file, read: path.join(MAIL, to, 'read', `${id}.json`) };
 }
 
+// Puts a session on record, as its first mail call does.
+function onRecord(kind, ...ids) {
+  fs.mkdirSync(path.join(MAIL, '.registered'), { recursive: true });
+  for (const id of ids) fs.writeFileSync(path.join(MAIL, '.registered', `${kind}.${id}`), '');
+}
+
 // A fake Claude Code session: registry entry, key file and a socket that records each JSON line it gets.
-function fakeClaude(name, updatedAt, { hangUp = false, sessionId = crypto.randomUUID() } = {}) {
+// It is on record unless record is false.
+function fakeClaude(name, updatedAt, { hangUp = false, sessionId = crypto.randomUUID(), record = true } = {}) {
+  if (record) onRecord('claude', sessionId);
   const sock = path.join(tmp, `${name}.sock`);
   const token = crypto.randomBytes(16).toString('hex');
   const lines = [];
@@ -147,6 +155,7 @@ test('pushes mail into a registered agy session with agentapi', async () => {
   fs.writeFileSync(path.join(sessions, `${process.pid}.json`), JSON.stringify({
     pid: process.pid, conversationId: 'conv-123', lsAddress: 'localhost:9', csrfToken: 'tok', updatedAt: 1,
   }));
+  onRecord('gemini', 'conv-123');
   const m = drop('gemini', 'hello gemini');
   await deliver('gemini', m.file);
   const [addr, token, ...args] = fs.readFileSync(AGY_LOG, 'utf8').trim().split('\n');
@@ -181,6 +190,7 @@ test('agentapi output is parsed as JSON, not pattern-matched', async () => {
   fs.writeFileSync(path.join(sessions, `${process.pid}.json`), JSON.stringify({
     pid: process.pid, conversationId: 'conv-9', lsAddress: 'localhost:9', csrfToken: 'tok', updatedAt: 1,
   }));
+  onRecord('gemini', 'conv-9');
   // A body that talks about "error" is still a successful send.
   fs.writeFileSync(AGY_OUT, JSON.stringify({ response: { sendMessage: { content: 'the "error" was a typo' } } }));
   const ok = drop('gemini', 'the "error" was a typo');
@@ -218,6 +228,7 @@ async function withCodex(handlers, fn) {
   }
 }
 const called = (calls, method) => calls.filter((c) => c.method === method).map((c) => c.params);
+onRecord('codex', 'thr-1', 'thr-2', 'thr-3', 'thr-4', 'thr-ok', 'thr-bad');
 
 test('pushes into an idle Codex thread whose turns cannot be listed (#12)', async () => {
   await withCodex({
@@ -314,6 +325,54 @@ test('logs a Codex thread it cannot read and pushes to the next one', async () =
   assert.ok(logged.some((l) => /codex thread\/read thr-bad failed: boom/.test(l)), logged.join('\n'));
 });
 
+test('mail in a plain or pinned mailbox is never pushed into a session that is not on record', async () => {
+  // Claude: the most recent session never made a mail call, so the plain mailbox and a pin both pass it by.
+  const quiet = fakeClaude('quiet', 9, { sessionId: 'sess-0000c0de', record: false });
+  const plain = drop('claude', 'for whoever is on intercom');
+  assert.strictEqual(await deliver('claude', plain.file), false);
+  fs.writeFileSync(path.join(MAIL, 'routes.json'), JSON.stringify({ claude: 'quiet' }));
+  assert.strictEqual(await deliver('claude', plain.file), false);
+  fs.rmSync(path.join(MAIL, 'routes.json'));
+  await settle();
+  assert.strictEqual(quiet.lines.length, 0);
+  assert.ok(fs.existsSync(plain.file), 'left in the inbox');
+  // Once it is on record, the same mail reaches it.
+  onRecord('claude', 'sess-0000c0de');
+  await deliver('claude', plain.file);
+  await settle();
+  assert.match(quiet.lines[1].message.content, /for whoever is on intercom/);
+  quiet.close();
+
+  // agy: a process with a push token that moved on to a conversation of its own that never registered.
+  const sessions = path.join(MAIL, 'gemini', 'sessions');
+  fs.mkdirSync(sessions, { recursive: true });
+  fs.writeFileSync(path.join(sessions, `${process.pid}.json`), JSON.stringify({ pid: process.pid, conversationId: 'conv-fresh', lsAddress: 'localhost:9', csrfToken: 'tok', updatedAt: 1 }));
+  fs.rmSync(AGY_LOG, { force: true });
+  const g = drop('gemini', 'not for a fresh conversation');
+  assert.strictEqual(await deliver('gemini', g.file), false);
+  assert.ok(fs.existsSync(g.file) && !fs.existsSync(AGY_LOG));
+  fs.rmSync(sessions, { recursive: true });
+  fs.rmSync(g.file);
+
+  // Codex: the daemon has a thread loaded that never made a mail call.
+  await withCodex({
+    'thread/loaded/list': () => ({ result: { data: ['thr-fresh'] } }),
+    'thread/read': () => thread('thr-fresh', { status: { type: 'idle' } }),
+    'turn/start': () => ({ result: { turn: { id: 'turn-1', status: 'inProgress' } } }),
+  }, async (calls) => {
+    const c = drop('codex', 'not for a fresh thread');
+    assert.strictEqual(await deliver('codex', c.file), false);
+    assert.strictEqual(called(calls, 'turn/start').length, 0);
+    assert.ok(fs.existsSync(c.file));
+    // Its own mailbox, which only its own mail call makes, still reaches it.
+    const own = drop('codex.fresh', 'for the thread itself');
+    fs.writeFileSync(path.join(MAIL, 'codex.fresh', 'thread'), 'thr-fresh');
+    await deliver('codex.fresh', own.file);
+    assert.strictEqual(called(calls, 'turn/start')[0].threadId, 'thr-fresh');
+    fs.rmSync(c.file);
+  });
+});
+
 test('claims left by a crash are put back in the inbox', () => {
   const m = drop('codex', 'interrupted');
   fs.renameSync(m.file, `${m.file}.pushing`);
@@ -341,6 +400,7 @@ test('deletes per-session mailboxes once they have been offline for a day', asyn
     return d;
   };
   const gone = box('gemini.dead', 2 ** 22 + 1, 'conv-dead'); // a pid above Linux's pid_max is never alive
+  onRecord('gemini', 'conv-dead');
   const custom = box('codex.cafe'); // a fixed name from --codex-name, not made for one session
   const unjudged = box('codex.beef', null, 'thr-beef'); // no Codex daemon answers, so it can't be judged
   const quiet = box('claude.closed');
@@ -361,6 +421,7 @@ test('deletes per-session mailboxes once they have been offline for a day', asyn
   s.close();
   assert.ok(!fs.existsSync(gone) && !fs.existsSync(quiet), 'offline for a day: deleted');
   for (const d of [served, named, shared, file, far, custom, unjudged]) assert.ok(fs.existsSync(d), `${d} kept`);
+  assert.ok(fs.existsSync(path.join(MAIL, '.registered', 'gemini.conv-dead')), 'the mailbox goes, the record that the session registered stays');
 });
 
 test('a Codex thread mailbox is deleted a day after the daemon unloads the thread, though the shared server runs', async () => {

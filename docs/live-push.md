@@ -55,7 +55,7 @@ The new turn shows up live in the open TUI.
 
 `agy agentapi send-message <conversationId> <text>` delivers a message into a conversation. It needs the session's language-server address and CSRF token in `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN`. agy exports both only into commands its agent runs (`run_command`), not into hooks or MCP servers.
 
-So `agy-register.sh` is installed as a `SessionStart` + `PreInvocation` hook. `SessionStart` records the conversation. While it isn't registered yet, `PreInvocation` injects a step asking the agent to run the script once from its shell, before two model calls at most. Run that way, the script can see the token and writes `~/.agent-mail/gemini/sessions/<agy pid>.json`. The daemon deletes entries whose process has exited.
+So `agy-register.sh` is installed as a `SessionStart` + `PreInvocation` hook. Both record the conversation. Once the session is registered on intercom and has no token yet, `PreInvocation` injects a step asking the agent to run the script once from its shell, before two model calls at most. A session that never registers, such as a one-off `agy -p` run, is recorded and asked nothing. Run that way, the script can see the token and writes `~/.agent-mail/gemini/sessions/<agy pid>.json`. The daemon deletes entries whose process has exited.
 
 agy reads hooks at startup, so sessions that were already open when you installed register only after a restart, or if you ask them to run the script.
 
@@ -70,3 +70,11 @@ agy reads hooks at startup, so sessions that were already open when you installe
 | `gemini` / `gemini.<prefix>` | registered conversation with that id prefix, else the most recent |
 
 `routes.json` lives in the mailbox root, for example `~/.agent-mail/routes.json`.
+
+A session's own mailbox always goes to that session. A plain name, a pin, a title or a prefix only picks among registered sessions, so nothing is pushed into a session that never asked to be on intercom.
+
+## Registration
+
+A session's first mail call writes `~/.agent-mail/.registered/<make>.<full session, thread or conversation id>`. The file holds the session's nickname, which `mail_rename` keeps up to date. Nothing lists, names, asks or pushes into a session without that file. A mailbox its server made before the file existed counts too, until it is deleted.
+
+Prune and `agent-intercom clean` delete mailboxes and leave `.registered` alone. When a registered session is open again without a mailbox, a Claude Code or Antigravity server makes it within a few seconds, and a Codex thread gets it when any agent lists peers or sends to its name. The nickname comes back with it. A Codex session started with `--no-daemon` gets it at its next mail call. To take a session off intercom, delete its file.
