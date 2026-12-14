@@ -41,7 +41,7 @@ Pushes go through the session's [inbound controls](https://code.claude.com/docs/
 
 ## Codex CLI
 
-By default, the Codex TUI runs on a shared local app-server daemon. `codex --no-daemon` opts out, and those sessions can't be reached. The daemon listens on `/tmp/codex-daemon-<uid>/<hash>` and speaks JSON-RPC over a WebSocket on that Unix socket. `codex-ws.js` is a dependency-free client for it. The daemon:
+By default, the Codex TUI runs on a shared local app-server daemon. `codex --no-daemon` opts out, and those sessions can't be reached. Neither can a session in the ChatGPT desktop app, which hosts its own app-server on stdio. The daemon listens on `/tmp/codex-daemon-<uid>/<hash>` and speaks JSON-RPC over a WebSocket on that Unix socket. `codex-ws.js` is a dependency-free client for it. The daemon:
 
 1. connects to the socket that has a `<hash>.lock` file next to it, and tries the others if that fails (helper processes can leave sockets there that close every connection);
 2. calls `initialize`, then sends `initialized`;
@@ -77,4 +77,4 @@ A session's own mailbox always goes to that session. A plain name, a pin, a titl
 
 A session's first mail call writes `~/.agent-mail/.registered/<make>.<full session, thread or conversation id>`. The file holds the session's nickname, which `mail_rename` keeps up to date. Nothing lists, names, asks or pushes into a session without that file. A mailbox its server made before the file existed counts too, until it is deleted.
 
-Prune and `agent-intercom clean` delete mailboxes and leave `.registered` alone. When a registered session is open again without a mailbox, a Claude Code or Antigravity server makes it within a few seconds, and a Codex thread gets it when any agent lists peers or sends to its name. The nickname comes back with it. A Codex session started with `--no-daemon` gets it at its next mail call. To take a session off intercom, delete its file and its mailbox.
+Prune and `agent-intercom clean` delete mailboxes and leave `.registered` alone. When a registered session is open again without a mailbox, a Claude Code or Antigravity server makes it within a few seconds, and a Codex thread gets it when any agent lists peers or sends to its name. The nickname comes back with it. A Codex session that runs its own server, with `--no-daemon` or in the desktop app, gets it at its next mail call. To take a session off intercom, delete its file and its mailbox.

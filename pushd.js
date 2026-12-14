@@ -15,7 +15,7 @@ const net = require('net');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
-const { session, loadedThreads, interactive, noDaemonMailbox } = require('./codex-ws.js');
+const { session, loadedThreads, interactive, ownServerMailbox } = require('./codex-ws.js');
 
 const ROOT = process.env.AGENT_MAIL_DIR || path.join(os.homedir(), '.agent-mail');
 const CLAUDE_SESSIONS = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'sessions');
@@ -153,8 +153,9 @@ async function codexTarget(want, on) {
       if (interactive(t) && on(t.id)) threads.push({ ...t, t: t.updatedAt || 0 });
     }
     const th = pick(threads, want, (t, w) => t.id.startsWith(w) || t.id.endsWith(w)); // codex.<id start> or codex.<id end>
-    // A thread of a session started with --no-daemon (Orca's codex wrapper adds it) is never on the daemon.
-    if (!th) { s.close(); return `Codex thread ${want || '(any)'} is not loaded in the app-server daemon: its session is closed or runs with --no-daemon`; }
+    // A thread whose session runs its own server (--no-daemon, which Orca's codex wrapper adds, or a desktop app) isn't
+    // on the daemon.
+    if (!th) { s.close(); return `Codex thread ${want || '(any)'} is not loaded in the app-server daemon: its session is closed or runs its own app-server`; }
     return {
       close: s.close,
       async push(m) {
@@ -244,7 +245,8 @@ async function deliver(name, file) {
   if (!m) return;
   const t = await target(kind, want, byId, !!thread);
   if (typeof t === 'string') {
-    const why = kind === 'codex' && noDaemonMailbox(path.join(ROOT, name)) ? `Codex thread ${want} runs with --no-daemon, so it is not on the app-server daemon` : t;
+    const own = kind === 'codex' && ownServerMailbox(path.join(ROOT, name));
+    const why = own ? `Codex thread ${want} runs ${own === 'no-daemon' ? 'with --no-daemon' : 'in a desktop app or editor'}, so it is not on the app-server daemon` : t;
     if (!waiting.has(file)) log(`${m.id} -> ${name}: no live session (${why}), left in inbox`);
     waiting.add(file); // log once; the sweep keeps retrying quietly until a session opens
     return false;
@@ -316,7 +318,8 @@ async function mailboxes() {
     const pids = readPids(d);
     const thread = read('thread');
     const served = pids.some((p) => alive(Number(p)));
-    const noDaemon = n.startsWith('codex.') && noDaemonMailbox(d);
+    // A thread the daemon has after all takes push, so only one it doesn't have counts as on its own server.
+    const ownServer = (n.startsWith('codex.') && !(thread && loaded?.has(thread)) && ownServerMailbox(d)) || null;
     const files = ['inbox', 'pids', ...pids.map((p) => path.join('pids', p))];
     out.push({
       name: n,
@@ -328,9 +331,9 @@ async function mailboxes() {
       // A Codex thread whose daemon didn't answer can't be judged, so cleanup waits for an answer.
       known: !(n.startsWith('codex.') && thread && !loaded),
       remote: read('remote') !== null,
-      // A --no-daemon Codex session is never on the daemon but takes mail_send, so it is live and cleanup keeps it.
-      live: (n.startsWith('codex.') && thread && loaded ? loaded.has(thread) : served || claude.has(n)) || noDaemon,
-      noDaemon,
+      // A Codex session on its own server isn't on the daemon but takes mail_send, so it is live and cleanup keeps it.
+      live: (n.startsWith('codex.') && thread && loaded ? loaded.has(thread) : served || claude.has(n)) || !!ownServer,
+      ownServer,
       noSocket: n.startsWith('claude.') && served && !claude.has(n),
       started: Number(read('alive')) || 0,
       lastActive: Math.max(...files.map((f) => { try { return fs.statSync(path.join(d, f)).mtimeMs; } catch { return 0; } })),
@@ -344,7 +347,7 @@ async function mailboxes() {
   }
   // A live Claude session that hasn't made a mail call has no mailbox yet, but push reaches it.
   for (const [n, [s, ...more]] of claude) {
-    if (!out.some((m) => m.name === n)) out.push({ name: n, nick: null, dir: null, perSession: true, remote: false, live: true, noDaemon: false, noSocket: false, started: s.startedAt || 0, lastActive: 0, thread: null, known: true, cwd: s.cwd || null, sessions: more.length + 1, status: s.status || null, unread: 0 });
+    if (!out.some((m) => m.name === n)) out.push({ name: n, nick: null, dir: null, perSession: true, remote: false, live: true, ownServer: null, noSocket: false, started: s.startedAt || 0, lastActive: 0, thread: null, known: true, cwd: s.cwd || null, sessions: more.length + 1, status: s.status || null, unread: 0 });
   }
   return out;
 }

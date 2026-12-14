@@ -6,7 +6,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
-const { loadedThreads, interactiveThreads, noDaemonMailbox } = require('./codex-ws.js');
+const { loadedThreads, interactiveThreads, ownServerMailbox } = require('./codex-ws.js');
 const { ROOT, CLAUDE_SESSIONS, REGISTERED, registered, claudeBox, liveClaude, running, pushdAlive, DAEMON_NAME, NICK, nick, folder } = require('./pushd.js');
 
 const noPushNote = (why) => (why ? `\n\nLive push can't reach this session, since ${why}. Read your mail with mail_check until it can.` : '');
@@ -55,28 +55,39 @@ function agentAncestors() {
   }
   return ancestors;
 }
-// A Codex TUI started with --no-daemon runs this server itself, so the flag is in the arguments of the nearest codex
-// ancestor. Under the daemon, that ancestor is the daemon's `codex app-server` instead. Only that one process counts:
-// a shell further up can mention the flag anywhere in its command text. A codex launched through node or a shebang
-// has codex as its second word.
-let noDaemon = null;
-function codexNoDaemon() {
-  if (noDaemon !== null) return noDaemon;
-  noDaemon = false;
+// A Codex that runs this server itself, rather than through the shared daemon: a TUI started with --no-daemon, or an
+// app-server on stdio, which is how the ChatGPT desktop app and editor extensions host Codex. The daemon is an
+// app-server too, but with --managed-daemon and --listen unix://. Only the nearest codex ancestor counts: a shell
+// further up can mention a flag anywhere in its command text. A codex launched through node or a shebang has codex as
+// its second word. app-server has to be the subcommand: only options and their values come before it, so a prompt
+// that mentions it doesn't count. 'no-daemon' runs one thread at a time; 'own-server' can host several, like the daemon.
+const VALUE_OPTS = new Set(['-c', '--config', '-p', '--profile', '-m', '--model', '-C', '--cd', '-s', '--sandbox', '-a', '--ask-for-approval', '-i', '--image', '--enable', '--disable', '--local-provider']);
+let ownServer;
+function codexOwnServer() {
+  if (ownServer !== undefined) return ownServer;
+  ownServer = null;
   for (const pid of agentAncestors()) {
     let words = [];
-    try { words = execFileSync('ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8' }).trim().split(/\s+/); } catch { continue; }
+    try { words = execFileSync('ps', ['-ww', '-o', 'args=', '-p', String(pid)], { encoding: 'utf8' }).trim().split(/\s+/); } catch { continue; }
     const at = words.slice(0, 2).findIndex((w) => /^codex(-[\w.-]+)?$/.test(path.basename(w)));
     if (at < 0) continue;
-    const rest = words.slice(at + 1);
+    let rest = words.slice(at + 1);
     const end = rest.indexOf('--'); // the words after it are a prompt
-    noDaemon = (end < 0 ? rest : rest.slice(0, end)).includes('--no-daemon');
+    if (end >= 0) rest = rest.slice(0, end);
+    const listen = rest.find((w, i) => w.startsWith('--listen=') || rest[i - 1] === '--listen')?.replace(/^--listen=/, '');
+    // The subcommand is the first word that is neither an option nor the value of an option that takes one, so a
+    // folder or profile named app-server doesn't count. A word right after it is a subcommand of its own, such as
+    // proxy or daemon, which hosts no threads.
+    const sub = rest.findIndex((w, i) => !w.startsWith('-') && !VALUE_OPTS.has(rest[i - 1]));
+    const appServer = rest[sub] === 'app-server' && !/^[^-]/.test(rest[sub + 1] || '-');
+    if (rest.includes('--no-daemon')) ownServer = 'no-daemon';
+    else if (appServer && !rest.includes('--managed-daemon') && (!listen || listen.startsWith('stdio'))) ownServer = 'own-server';
     break;
   }
-  return noDaemon;
+  return ownServer;
 }
-// Codex runs one server for all its threads and names the calling thread in each tool call's _meta.threadId, so a
-// Codex mailbox is codex.<last 4 characters of the thread id>, or 8 if another thread already has those 4.
+// A Codex server can serve many threads and names the calling thread in each tool call's _meta.threadId, so a Codex
+// mailbox is codex.<last 4 characters of the thread id>, or 8 if another thread already has those 4.
 // agy runs one server per session, and agy-register.sh records the session's conversation id in
 // <base>/sessions/<agy pid>.json, so an agy mailbox is gemini.<last 4 of the conversation id> the same way.
 // A name this id already owns wins, so the id keeps its address when a shorter one frees up.
@@ -95,6 +106,9 @@ const shortName = (base, id, claim = true) => {
   return names[2];
 };
 
+// The folder this server runs in, or null when it was deleted under it, as when a worktree is retired. Asking must
+// not fail a mail call.
+const here = () => { try { return process.cwd(); } catch { return null; } };
 const seen = new Set(); // mailboxes this server has registered its pid in
 // The timer leaves a mailbox this server holds already alone, so an idle session writes nothing.
 const held = (name) => seen.has(name) && fs.existsSync(path.join(ROOT, name, 'pids', String(process.pid)));
@@ -104,9 +118,9 @@ function register(name, thread, cwd) {
   ensure(dir(name, 'read'));
   ensure(dir(name, 'pids'));
   if (!seen.has(name)) fs.writeFileSync(path.join(ROOT, name, 'alive'), String(Date.now()));
-  // Replaced whole, so a sender never reads a no-daemon marker while it is being rewritten.
+  // Replaced whole, so a sender never reads an own-server marker while it is being rewritten.
   const pidFile = path.join(ROOT, name, 'pids', String(process.pid));
-  fs.writeFileSync(`${pidFile}.tmp`, BASE === 'codex' && codexNoDaemon() ? 'no-daemon' : '');
+  fs.writeFileSync(`${pidFile}.tmp`, (BASE === 'codex' && codexOwnServer()) || '');
   fs.renameSync(`${pidFile}.tmp`, pidFile);
   publishThread(name, thread);
   if (cwd) publishCwd(name, cwd);
@@ -157,15 +171,18 @@ function me(meta, polling = false, auto = false) {
   if (BASE === 'codex' && /^[\w-]+$/.test(meta?.threadId || '')) {
     const name = shortName('codex', meta.threadId);
     // A --no-daemon server belongs to one TUI, which runs one thread at a time: once it moves to another thread, the
-    // old mailbox is no longer open. A daemon server serves many threads at once and keeps them all.
-    if (!polling && codexNoDaemon() && codexName && codexName !== name) { fs.rmSync(path.join(ROOT, codexName, 'pids', String(process.pid)), { force: true }); seen.delete(codexName); }
+    // old mailbox is no longer open. A daemon or desktop app server serves many threads at once and keeps them all.
+    const tui = codexOwnServer() === 'no-daemon';
+    if (!polling && tui && codexName && codexName !== name) { fs.rmSync(path.join(ROOT, codexName, 'pids', String(process.pid)), { force: true }); seen.delete(codexName); }
     if (!polling) codexName = name;
-    if (polling && codexNoDaemon() && codexName !== name) return name; // the TUI has moved on: don't reopen this one
+    if (polling && tui && codexName !== name) return name; // the TUI has moved on: don't reopen this one
     register(name, meta.threadId);
     keep('codex', meta.threadId, name);
-    // One Codex server serves threads from many folders, so the thread's own folder comes from the daemon, once.
+    // One Codex server serves threads from many folders, so the thread's own folder comes from the daemon, once. The
+    // daemon never has an own-server thread, but that server runs in the thread's folder; "/" means it has none.
     if (!fs.existsSync(path.join(ROOT, name, 'cwd'))) {
-      interactiveThreads([meta.threadId]).then((m) => { const t = m?.get(meta.threadId); if (t?.cwd) publishCwd(name, t.cwd); }).catch(() => {});
+      if (codexOwnServer()) { const dir = here(); if (dir && dir !== '/') publishCwd(name, dir); }
+      else interactiveThreads([meta.threadId]).then((m) => { const t = m?.get(meta.threadId); if (t?.cwd) publishCwd(name, t.cwd); }).catch(() => {});
     }
     return name;
   }
@@ -183,13 +200,13 @@ function me(meta, polling = false, auto = false) {
     const name = !on ? null : conv ? shortName(BASE, conv) : BASE;
     // A new conversation in the same agy process: this server no longer serves the previous mailbox.
     if (agyName && name !== agyName) { fs.rmSync(path.join(ROOT, agyName, 'pids', String(process.pid)), { force: true }); seen.delete(agyName); }
-    if (name && !(auto && held(name))) { register(name, conv || undefined, process.cwd()); keep(BASE, conv, name, auto); }
+    if (name && !(auto && held(name))) { register(name, conv || undefined, here()); keep(BASE, conv, name, auto); }
     agyName = name;
     agyConv = conv;
     return name;
   }
   let sid = null;
-  let cwd = process.cwd();
+  let cwd = here();
   for (const pid of agentAncestors()) {
     try {
       const r = JSON.parse(fs.readFileSync(path.join(CLAUDE_SESSIONS, `${pid}.json`), 'utf8'));
@@ -234,21 +251,24 @@ function agySession(base, conv) {
 }
 const agyLive = (base, conv) => !!agySession(base, conv);
 // Why a mailbox can't take live push although it can get mail, or null: a custom name, a dead push daemon, a Codex
-// thread started with --no-daemon, an agy conversation without a push token, or a Claude session without a socket.
+// thread that runs its own server (--no-daemon or a desktop app), an agy conversation without a push token, or a
+// Claude session without a socket.
 async function pushGap(name, loaded, caller = false) {
   if (fs.existsSync(path.join(ROOT, name, 'remote'))) return null;
   let thread = null;
   try { thread = fs.readFileSync(path.join(ROOT, name, 'thread'), 'utf8'); } catch {}
   const served = caller || running(name);
-  const noDaemon = caller
-    ? BASE === 'codex' && name.startsWith('codex.') && codexNoDaemon()
-    : name.startsWith('codex.') && thread && served && noDaemonMailbox(path.join(ROOT, name));
-  if (!caller && !noDaemon && !(await online(name, loaded))) return null;
+  const own = caller
+    ? BASE === 'codex' && name.startsWith('codex.') && codexOwnServer()
+    : name.startsWith('codex.') && thread && served && ownServerMailbox(path.join(ROOT, name));
+  if (!caller && !own && !(await online(name, loaded))) return null;
   if (!DAEMON_NAME.test(name)) return 'the push daemon does not deliver to custom names';
   if (!pushdAlive()) return 'the push daemon is not running';
-  if (noDaemon && (caller || !(loaded === undefined ? await loadedThreads() : loaded)?.has(thread))) {
+  if (own && (caller || !(loaded === undefined ? await loadedThreads() : loaded)?.has(thread))) {
     // Also when no daemon runs at all: push goes only through the daemon.
-    return 'it runs with --no-daemon, so its thread is not on the Codex app-server daemon';
+    return own === 'no-daemon'
+      ? 'it runs with --no-daemon, so its thread is not on the Codex app-server daemon'
+      : "it runs in the ChatGPT/Codex desktop app (or another app that hosts Codex's app-server itself), which has no socket for live push";
   }
   if (thread && served && !name.startsWith('codex.')) {
     const r = agySession(name.split('.')[0], thread);

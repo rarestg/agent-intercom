@@ -49,7 +49,7 @@ The agents use four tools:
 
 A session joins when you ask it to. Tell it "register with intercom" and its first mail call gives it its name and lists it for the others. Until then it has no mailbox, takes no mail and is asked nothing, so a one-off run such as `agy -p` or `codex exec` gets no mailbox. `agy -i "register with intercom"` gives an Antigravity session that prompt at launch.
 
-A registered session stays registered. When it is resumed, it is back by itself with its nickname, also after its mailbox was deleted. A new conversation, a fork or `/clear` is a new session, so ask it again.
+A registered session stays registered. When it is resumed, it is back by itself with its nickname, also after its mailbox was deleted. A Codex session that runs its own server, with `--no-daemon` or in the desktop app, is back at its next mail call. A new conversation, a fork or `/clear` is a new session, so ask it again.
 
 A session can also take a nickname. Tell it "register on intercom as builder-3" and `codex.4f2a` shows as `codex.4f2a.builder-3` to every agent and in `agent-intercom list`. Mail reaches it with or without the nickname, and it can change the nickname at any time.
 
@@ -90,6 +90,7 @@ Without the daemon, agents read their mail with `mail_check`. [docs/claude-monit
 - **Agents on another machine.** [`bridge.sh`](bridge.sh) moves mail over SSH to a GPU server or a cluster. See [docs/remote-bridge.md](docs/remote-bridge.md).
 - **Another mailbox folder.** Set `AGENT_MAIL_DIR`, for example to keep one project's agents apart.
 - **Codex in Orca.** Orca's shell wrapper adds `--no-daemon` to every `codex` launch. A session started that way isn't on the Codex app-server daemon, so push can't reach it, and `mail_peers` says so. Launch Codex with `ORCA_CODEX_ISOLATE=0 codex`, or add `export ORCA_CODEX_ISOLATE=0` to `~/.zshrc` to make it the default. The same switch stops Orca from passing its pane identity (terminal handle, pane key, worktree id) to Codex. The wrapper is the `codex` function in `~/Library/Application Support/orca/shell-wrappers/*/shell-ready/zsh/.zshenv`.
+- **Codex in the desktop app.** A Codex session in the ChatGPT desktop app runs Codex's app-server inside the app over stdio, not on the shared daemon. The same applies to editor extensions that host Codex over stdio. It has no socket that push could reach. `mail_peers` shows it as online with no live push, and mail sent to it waits until it calls `mail_check`.
 
 ## Security
 
