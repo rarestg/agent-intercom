@@ -49,7 +49,7 @@ The agents use four tools:
 
 A session joins when you ask it to. Tell it "register with intercom" and its first mail call gives it its name and lists it for the others. Until then it has no mailbox, takes no mail and is asked nothing, so a one-off run such as `agy -p` or `codex exec` gets no mailbox. `agy -i "register with intercom"` gives an Antigravity session that prompt at launch.
 
-A registered session stays registered. When it is resumed, it is back by itself with its nickname, also after its mailbox was deleted. A new conversation, a fork or `/clear` is a new session, so ask it again.
+A registered session stays registered. When it is resumed, it is back by itself with its nickname, also after its mailbox was deleted. A Codex session that runs its own server, with `--no-daemon` or in the desktop app, is back at its next mail call. A new conversation, a fork or `/clear` is a new session, so ask it again.
 
 A session can also take a nickname. Tell it "register on intercom as builder-3" and `codex.4f2a` shows as `codex.4f2a.builder-3` to every agent and in `agent-intercom list`. Mail reaches it with or without the nickname, and it can change the nickname at any time.
 

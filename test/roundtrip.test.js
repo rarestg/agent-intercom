@@ -21,10 +21,10 @@ const spawnClient = (name, dir, env) => client(name, dir, dir, env);
 // Claude Code session doesn't pick up that session's name.
 // With a launcher [program, ...args], the server runs as a child of that program, called with the args, the way a
 // Codex TUI runs its own server with --no-daemon. The server's path goes in INTERCOM_SERVER, so it isn't one of them.
-function client(name, dir, claudeDir = dir, env = {}, launcher) {
+function client(name, dir, claudeDir = dir, env = {}, launcher, cwd) {
   // CODEX_DAEMON_DIR points at nothing unless a test passes a fake daemon, so the real one is never asked.
   const p = spawn(launcher ? launcher[0] : 'node', launcher ? launcher.slice(1) : [SERVER], { env: { ...process.env, AGENT_NAME: name, AGENT_MAIL_DIR: dir, CLAUDE_CONFIG_DIR: claudeDir, INTERCOM_SERVER: SERVER,
-    CODEX_DAEMON_DIR: path.join(dir, 'no-codex-daemon'), ...env } });
+    CODEX_DAEMON_DIR: path.join(dir, 'no-codex-daemon'), ...env }, cwd });
   let buf = '';
   const waiting = new Map();
   p.stdout.on('data', (d) => {
@@ -475,10 +475,13 @@ test('only a codex app-server on stdio, or --no-daemon before any --, counts as 
     aaab: [['--yolo', 'exec', 'app-server', 'crashes'], 'offline'], // --yolo takes no value, so exec is the subcommand
     aaac: [['-c', 'features.code_mode_host=true', 'app-server', '--analytics-default-enabled', '-c', 'plugins.x.enabled=true'], 'online, no live push: it runs in the ChatGPT/Codex desktop app'], // the desktop app
     aaad: [['app-server', 'proxy'], 'offline'], // a subcommand of app-server, not a server
+    aaae: [['-C', 'app-server', '--yolo'], 'offline'], // a folder named app-server, the value of -C
+    aaaf: [['-p', 'app-server', 'app-server'], 'online, no live push: it runs in the ChatGPT/Codex desktop app'], // a profile of that name, then the subcommand
     aaa6: [['--', '--no-daemon'], 'offline'],
     aaa7: [['--no-daemon', 'app-server'], 'online, no live push: it runs with --no-daemon'],
   };
-  const codexes = Object.values(cases).map(([args]) => client('codex', dir, dir, env, [launcher(dir, 'codex'), ...args]));
+  const bin = launcher(dir, 'codex'); // written once: writing it again would cut it short under a child that is starting on it
+  const codexes = Object.values(cases).map(([args]) => client('codex', dir, dir, env, [bin, ...args]));
   const claude = client('claude', dir, dir, env);
   t.after(() => { for (const c of codexes) c.close(); claude.close(); daemon.close(); });
   await Promise.all([...codexes.map((c) => c.init()), claude.init()]);
@@ -545,6 +548,18 @@ test('an agy conversation gets its own mailbox at its first mail call, and not b
 });
 
 const stopped = (c) => new Promise((r) => { c.proc.once('exit', r); c.close(); });
+
+test('a server whose folder was deleted still takes mail calls', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));
+  const gone = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-wt-'));
+  const gemini = client('gemini', dir, dir, {}, undefined, gone);
+  await gemini.init();
+  fs.rmSync(gone, { recursive: true }); // as when its worktree is retired, before the server ever asked where it runs
+  const r = await gemini.call('mail_peers');
+  assert.ok(!r.isError, r.content[0].text);
+  assert.match(r.content[0].text, /^gemini \(you\)/m);
+  gemini.close();
+});
 
 test('a recorded conversation id that is not text does not stop the server', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-intercom-'));

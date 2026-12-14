@@ -75,10 +75,11 @@ function codexOwnServer() {
     const end = rest.indexOf('--'); // the words after it are a prompt
     if (end >= 0) rest = rest.slice(0, end);
     const listen = rest.find((w, i) => w.startsWith('--listen=') || rest[i - 1] === '--listen')?.replace(/^--listen=/, '');
-    const sub = rest.indexOf('app-server');
-    // A word before it is an option, or the value of an option that takes one. A word right after it is a
-    // subcommand of its own, such as proxy or daemon, which hosts no threads.
-    const appServer = sub >= 0 && rest.slice(0, sub).every((w, i) => w.startsWith('-') || VALUE_OPTS.has(rest[i - 1])) && !/^[^-]/.test(rest[sub + 1] || '-');
+    // The subcommand is the first word that is neither an option nor the value of an option that takes one, so a
+    // folder or profile named app-server doesn't count. A word right after it is a subcommand of its own, such as
+    // proxy or daemon, which hosts no threads.
+    const sub = rest.findIndex((w, i) => !w.startsWith('-') && !VALUE_OPTS.has(rest[i - 1]));
+    const appServer = rest[sub] === 'app-server' && !/^[^-]/.test(rest[sub + 1] || '-');
     if (rest.includes('--no-daemon')) ownServer = 'no-daemon';
     else if (appServer && !rest.includes('--managed-daemon') && (!listen || listen.startsWith('stdio'))) ownServer = 'own-server';
     break;
@@ -105,6 +106,9 @@ const shortName = (base, id, claim = true) => {
   return names[2];
 };
 
+// The folder this server runs in, or null when it was deleted under it, as when a worktree is retired. Asking must
+// not fail a mail call.
+const here = () => { try { return process.cwd(); } catch { return null; } };
 const seen = new Set(); // mailboxes this server has registered its pid in
 // The timer leaves a mailbox this server holds already alone, so an idle session writes nothing.
 const held = (name) => seen.has(name) && fs.existsSync(path.join(ROOT, name, 'pids', String(process.pid)));
@@ -177,7 +181,7 @@ function me(meta, polling = false, auto = false) {
     // One Codex server serves threads from many folders, so the thread's own folder comes from the daemon, once. The
     // daemon never has an own-server thread, but that server runs in the thread's folder; "/" means it has none.
     if (!fs.existsSync(path.join(ROOT, name, 'cwd'))) {
-      if (codexOwnServer()) { if (process.cwd() !== '/') publishCwd(name, process.cwd()); }
+      if (codexOwnServer()) { const dir = here(); if (dir && dir !== '/') publishCwd(name, dir); }
       else interactiveThreads([meta.threadId]).then((m) => { const t = m?.get(meta.threadId); if (t?.cwd) publishCwd(name, t.cwd); }).catch(() => {});
     }
     return name;
@@ -196,13 +200,13 @@ function me(meta, polling = false, auto = false) {
     const name = !on ? null : conv ? shortName(BASE, conv) : BASE;
     // A new conversation in the same agy process: this server no longer serves the previous mailbox.
     if (agyName && name !== agyName) { fs.rmSync(path.join(ROOT, agyName, 'pids', String(process.pid)), { force: true }); seen.delete(agyName); }
-    if (name && !(auto && held(name))) { register(name, conv || undefined, process.cwd()); keep(BASE, conv, name, auto); }
+    if (name && !(auto && held(name))) { register(name, conv || undefined, here()); keep(BASE, conv, name, auto); }
     agyName = name;
     agyConv = conv;
     return name;
   }
   let sid = null;
-  let cwd = process.cwd();
+  let cwd = here();
   for (const pid of agentAncestors()) {
     try {
       const r = JSON.parse(fs.readFileSync(path.join(CLAUDE_SESSIONS, `${pid}.json`), 'utf8'));
