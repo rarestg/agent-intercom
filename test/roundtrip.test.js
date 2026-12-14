@@ -293,8 +293,9 @@ test('each Codex thread gets its own mailbox from the thread id in _meta', async
   // A's mailbox is deleted, as prune does after a day offline, and A is loaded again. A is on record, so a send to
   // its name gives it the mailbox back, nickname included, without a call of its own. B never made a call, so it
   // stays off, and so does E, which is on record but ephemeral.
-  // The server may still be writing the thread's folder into the mailbox, so the removal tries again if it finds it not empty.
-  fs.rmSync(path.join(dir, 'codex.0657'), { recursive: true, maxRetries: 5 });
+  // The server may still be writing the thread's folder into the mailbox, so the removal tries again if it finds it not
+  // empty. Only the async rm lists the folder again on a retry. rmSync retries just the last rmdir.
+  await fs.promises.rm(path.join(dir, 'codex.0657'), { recursive: true, maxRetries: 5 });
   onRecord(dir, 'codex', E);
   assert.match((await claude.call('mail_send', { to: 'codex.0657.parser', body: 'welcome back' })).content[0].text, /^sent \S+ to codex\.0657\.parser$/, 'the nickname works on the first send');
   assert.match((await claude.call('mail_send', { to: 'codex.9492', body: 'too early' })).content[0].text, /not online/);
