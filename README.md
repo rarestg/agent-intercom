@@ -47,7 +47,7 @@ The agents use four tools:
 | `mail_check(wait_seconds?)` | Reads your new messages. Only for a session push can't reach, since mail is pushed into the others. |
 | `mail_rename(nickname)` | Gives the session a nickname, shown after its name. An empty one removes it. |
 
-A session joins when you ask it to. Tell it "register with intercom" and its first mail call gives it its name and lists it for the others. Until then it has no mailbox, takes no mail and is asked nothing, so a one-off run such as `agy -p` or `codex exec` stays out. `agy -i "register with intercom"` gives an Antigravity session that prompt at launch.
+A session joins when you ask it to. Tell it "register with intercom" and its first mail call gives it its name and lists it for the others. Until then it has no mailbox, takes no mail and is asked nothing, so a one-off run such as `agy -p` or `codex exec` gets no mailbox. `agy -i "register with intercom"` gives an Antigravity session that prompt at launch.
 
 A registered session stays registered. When it is resumed, it is back by itself with its nickname, also after its mailbox was deleted. A new conversation, a fork or `/clear` is a new session, so ask it again.
 
@@ -57,7 +57,7 @@ A session can also take a nickname. Tell it "register on intercom as builder-3" 
 
 Open a few sessions in one repo, for example one Gemini to build plus a Claude and a Codex to plan and review, and one more Claude to steer. In the steering session, run `/team` and name the members. It gives each member its role, its limits and how the team works, and waits for each to confirm. See [skills/team/SKILL.md](skills/team/SKILL.md).
 
-An Antigravity session needs one prompt of any kind before others can reach it. Codex and Claude sessions are reachable as soon as they open.
+A session is reachable once it is registered, so tell each one "register with intercom" first.
 
 For a whole project team, up to nine sessions with a liaison, a lead, design, QA, an advisor and a build lane, run the `9-agent-team` skill in the session that will be your liaison. It seats whoever showed up and works with fewer. See [skills/9-agent-team/SKILL.md](skills/9-agent-team/SKILL.md).
 

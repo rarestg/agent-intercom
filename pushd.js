@@ -205,17 +205,15 @@ function agyPush(sess, m) {
 }
 
 // Returns a target with push(), or a string saying why the mailbox has no live session.
-// own: the mailbox is one session's own, so its mail goes to that session. Any other route, a plain name, a pin or a
-// prefix, picks only among sessions on record.
-async function target(kind, want, byId = false, own = byId) {
-  const on = (id) => own || registered(kind, id);
+// own: the mailbox is one Codex or agy session's own and want is that session's full id, so no other session is a
+// candidate. Any other route, a plain name, a pin, a title or a prefix, picks only among sessions on record.
+async function target(kind, want, byId = false, own = false) {
+  const on = (id) => (own ? id === want : registered(kind, id));
   if (kind === 'claude') {
-    const all = claudeSessions().filter((x) => on(x.sessionId));
-    // claude.<8 hex> routes by session id via claudeBox; bare claude, routes.json pins and other names match title.
-    const match = byId
-      ? (x, w) => claudeBox(x.sessionId) === w
-      : (x, w) => x.name === w || (typeof x.name === 'string' && cleanName(x.name) === w);
-    const s = pick(all, want, match);
+    // claude.<8 hex> goes to the session with that id, if it is on intercom. Bare claude, routes.json pins and other
+    // names match the title of a session on record.
+    const s = byId ? liveClaude().get(want)?.[0]
+      : pick(claudeSessions().filter((x) => on(x.sessionId)), want, (x, w) => x.name === w || (typeof x.name === 'string' && cleanName(x.name) === w));
     return s ? { push: (m) => claudePush(s, m) } : `no live Claude session named ${want || '(any)'}`;
   }
   if (kind === 'codex') return codexTarget(want, on);
@@ -244,7 +242,7 @@ async function deliver(name, file) {
   const want = byId ? name : thread || rest.join('.') || routes()[name] || routes()[kind];
   const m = readJson(file);
   if (!m) return;
-  const t = await target(kind, want, byId, byId || !!thread);
+  const t = await target(kind, want, byId, !!thread);
   if (typeof t === 'string') {
     const why = kind === 'codex' && noDaemonMailbox(path.join(ROOT, name)) ? `Codex thread ${want} runs with --no-daemon, so it is not on the app-server daemon` : t;
     if (!waiting.has(file)) log(`${m.id} -> ${name}: no live session (${why}), left in inbox`);

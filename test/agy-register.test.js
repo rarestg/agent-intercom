@@ -76,6 +76,12 @@ const register = (conv, addr) => sh(`env -i PATH="$PATH" HOME="$HOME" ANTIGRAVIT
 const handoff = (conv) => path.join(tmp, '.gemini', 'antigravity-cli', 'brain', conv, 'scratch', '.agent-intercom-register.json');
 
 test('the hook moves a token from the scratch folder into the session, and a new conversation keeps it', async () => {
+  // A session that is not on intercom and ran the script anyway is told nothing when its handoff is rejected, since
+  // the hint to read mail would make it register. The reason is still kept.
+  await hook('conv-1', 'SessionStart');
+  await register('conv-1', 'localhost:1');
+  assert.deepStrictEqual(await hook('conv-1'), {});
+  assert.match(reg().registerError, /does not listen on localhost:1/);
   onRecord('conv-1');
   await hook('conv-1', 'SessionStart');
   await hook('conv-1');

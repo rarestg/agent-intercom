@@ -330,6 +330,10 @@ test('mail in a plain or pinned mailbox is never pushed into a session that is n
   const quiet = fakeClaude('quiet', 9, { sessionId: 'sess-0000c0de', record: false });
   const plain = drop('claude', 'for whoever is on intercom');
   assert.strictEqual(await deliver('claude', plain.file), false);
+  // Nor does a file in a folder named after its id, which agent-intercom watch or a bridge can make.
+  const byId = drop('claude.0000c0de', 'not for a session that never registered');
+  assert.strictEqual(await deliver('claude.0000c0de', byId.file), false);
+  fs.rmSync(path.join(MAIL, 'claude.0000c0de'), { recursive: true });
   fs.writeFileSync(path.join(MAIL, 'routes.json'), JSON.stringify({ claude: 'quiet' }));
   assert.strictEqual(await deliver('claude', plain.file), false);
   fs.rmSync(path.join(MAIL, 'routes.json'));
@@ -367,6 +371,11 @@ test('mail in a plain or pinned mailbox is never pushed into a session that is n
     // Its own mailbox, which only its own mail call makes, still reaches it.
     const own = drop('codex.fresh', 'for the thread itself');
     fs.writeFileSync(path.join(MAIL, 'codex.fresh', 'thread'), 'thr-fresh');
+    // A mailbox whose thread id is only the start of a loaded one is another session's.
+    const near = drop('codex.near', 'for a thread that is not open');
+    fs.writeFileSync(path.join(MAIL, 'codex.near', 'thread'), 'thr-fre');
+    assert.strictEqual(await deliver('codex.near', near.file), false);
+    assert.strictEqual(called(calls, 'turn/start').length, 0);
     await deliver('codex.fresh', own.file);
     assert.strictEqual(called(calls, 'turn/start')[0].threadId, 'thr-fresh');
     fs.rmSync(c.file);

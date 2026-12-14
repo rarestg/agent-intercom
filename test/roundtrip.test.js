@@ -295,7 +295,7 @@ test('each Codex thread gets its own mailbox from the thread id in _meta', async
   // stays off, and so does E, which is on record but ephemeral.
   fs.rmSync(path.join(dir, 'codex.0657'), { recursive: true });
   onRecord(dir, 'codex', E);
-  assert.match((await claude.call('mail_send', { to: 'codex.0657', body: 'welcome back' })).content[0].text, /^sent \S+ to codex\.0657\.parser$/);
+  assert.match((await claude.call('mail_send', { to: 'codex.0657.parser', body: 'welcome back' })).content[0].text, /^sent \S+ to codex\.0657\.parser$/, 'the nickname works on the first send');
   assert.match((await claude.call('mail_send', { to: 'codex.9492', body: 'too early' })).content[0].text, /not online/);
   const listed = (await claude.call('mail_peers')).content[0].text;
   assert.match(listed, /^codex\.0657\.parser - online, "Fix the parser"/m);
@@ -558,17 +558,26 @@ test('a Claude server follows its process to another session only when that sess
   const b = setup(2);
   b.reg('cccc3333-0000-0000c1ea');
   const cleared = client('claude', dir, b.cfg);
-  await Promise.all([resumed.init(), cleared.init()]);
+  // The third makes its mail call before its session id can be read, so it gets the plain mailbox for now.
+  const c = setup(3);
+  const early = client('claude', dir, c.cfg);
+  await Promise.all([resumed.init(), cleared.init(), early.init()]);
   await cleared.call('mail_peers');
+  assert.match((await early.call('mail_peers')).content[0].text, /^claude \(you\)/m);
   assert.deepStrictEqual(fs.readdirSync(dir).filter((n) => n.startsWith('claude.')), ['claude.0000c1ea']);
   a.reg('bbbb2222-0000-0000b0b0');
   b.reg('dddd4444-0000-0000d00d');
+  c.reg('eeee5555-0000-0000ea51');
   await new Promise((r) => setTimeout(r, 3500));
+  assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'claude.0000ea51', 'pids')), [String(early.proc.pid)], 'it asked to be on intercom, so its id is on record once known');
+  assert.ok(fs.existsSync(path.join(dir, '.registered', 'claude.eeee5555-0000-0000ea51')));
+  assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'claude', 'pids')), []);
   assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'claude.0000b0b0', 'pids')), [String(resumed.proc.pid)], 'on record: served without a mail call');
   assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'claude.0000c1ea', 'pids')), [], 'the session it left is no longer served');
-  assert.deepStrictEqual(fs.readdirSync(dir).filter((n) => n.startsWith('claude.')).sort(), ['claude.0000b0b0', 'claude.0000c1ea'], 'the new sessions have no mailbox');
+  assert.deepStrictEqual(fs.readdirSync(dir).filter((n) => n.startsWith('claude.')).sort(), ['claude.0000b0b0', 'claude.0000c1ea', 'claude.0000ea51'], 'the new sessions have no mailbox');
   resumed.close();
   cleared.close();
+  early.close();
 });
 
 test('a nickname is shown after the name, and mail reaches the session with or without it', async () => {

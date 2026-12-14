@@ -96,6 +96,8 @@ const shortName = (base, id, claim = true) => {
 };
 
 const seen = new Set(); // mailboxes this server has registered its pid in
+// The timer leaves a mailbox this server holds already alone, so an idle session writes nothing.
+const held = (name) => seen.has(name) && fs.existsSync(path.join(ROOT, name, 'pids', String(process.pid)));
 // Runs on every tool call, so a mailbox the push daemon's cleanup removed comes back on the session's next call.
 function register(name, thread, cwd) {
   ensure(dir(name, 'inbox'));
@@ -173,12 +175,15 @@ function me(meta, polling = false, auto = false) {
       try { conv = JSON.parse(fs.readFileSync(agyFile(pid), 'utf8')).conversationId; break; } catch {}
     }
     if (!/^[\w-]+$/.test(conv || '')) conv = agyConv; // unregistered or unreadable: keep the conversation we have
+    // A mail call made before the conversation was known took the plain mailbox. That session asked to be on
+    // intercom, so it goes on record once its id is known, as if the call came now.
+    if (conv && agyName === BASE) auto = false;
     // Without a conversation, the timer keeps the plain or custom mailbox a mail call took.
     const on = !auto || (conv ? registered(BASE, conv) || shortName(BASE, conv, false) : agyName);
     const name = !on ? null : conv ? shortName(BASE, conv) : BASE;
     // A new conversation in the same agy process: this server no longer serves the previous mailbox.
     if (agyName && name !== agyName) { fs.rmSync(path.join(ROOT, agyName, 'pids', String(process.pid)), { force: true }); seen.delete(agyName); }
-    if (name) { register(name, conv || undefined, process.cwd()); keep(BASE, conv, name, auto); }
+    if (name && !(auto && held(name))) { register(name, conv || undefined, process.cwd()); keep(BASE, conv, name, auto); }
     agyName = name;
     agyConv = conv;
     return name;
@@ -195,11 +200,12 @@ function me(meta, polling = false, auto = false) {
   }
   // An unreadable or missing session id keeps the mailbox we already have, or falls back to plain claude.
   const box = claudeBox(sid);
+  if (box && claudeName === BASE) auto = false; // a mail call made before the id was known, as for agy above
   const on = !auto || (box ? registered('claude', sid) || fs.existsSync(path.join(ROOT, box, 'alive')) : claudeName);
   const name = on ? box || claudeName || BASE : null;
   // A new session id in the same process, such as after /clear: this server no longer serves the previous mailbox.
   if (claudeName && name !== claudeName) { fs.rmSync(path.join(ROOT, claudeName, 'pids', String(process.pid)), { force: true }); seen.delete(claudeName); }
-  if (name) { register(name, undefined, cwd); if (box) keep('claude', sid, name, auto); }
+  if (name && !(auto && held(name))) { register(name, undefined, cwd); if (box) keep('claude', sid, name, auto); }
   claudeName = name;
   return name;
 }
@@ -348,7 +354,8 @@ async function send({ to, body, reply_to }, meta) {
   if (!to || !body) throw new Error('to and body are required');
   if (!NAME.test(to)) throw new Error(`invalid recipient "${to}": use letters, digits, _ and -, with optional .session suffixes`);
   to = folder(to);
-  if (to.startsWith('codex.') && !fs.existsSync(path.join(ROOT, to))) await adoptCodexThreads(await loadedThreads());
+  // A thread that gets its mailbox back here gets its nickname back too, so the name is looked up once more.
+  if (to.startsWith('codex.') && !fs.existsSync(path.join(ROOT, to))) { await adoptCodexThreads(await loadedThreads()); to = folder(to); }
   const loaded = to.startsWith('codex.') ? await loadedThreads() : undefined;
   const live = await online(to, loaded);
   const gap = await pushGap(to, loaded);

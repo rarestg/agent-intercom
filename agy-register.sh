@@ -86,6 +86,20 @@ def agy_listens(addr):
     except Exception as x: return "could not run %s: %s" % (os.path.basename(cmd[0]),x)
     if not ok(out): return "agy (pid %s) does not listen on %s" % (e["PID"],addr)
     return None
+# Whether the session is on intercom: its conversation is on record, or owns a mailbox from before there was a record.
+boxes=None
+def mine():
+    global boxes
+    if boxes is None:
+        boxes=[]
+        for t in glob.glob(os.path.join(e["ROOT"],e["AGENT"]+".*","thread")):
+            try:
+                if open(t).read()==conv: boxes.append(os.path.dirname(t))
+            except OSError: pass # a mailbox deleted meanwhile
+    return boxes
+def on():
+    if not isinstance(conv,str) or not re.fullmatch(r"[\w-]+",conv): return False
+    return os.path.exists(os.path.join(e["ROOT"],".registered",e["AGENT"]+"."+conv)) or bool(mine())
 handoff=e["SCRATCH"].replace("/@/","/%s/" % conv)
 picked=False
 try:
@@ -105,18 +119,12 @@ try:
         else:
             # Keep the reason in the session file, for pushd and agent-intercom list, and say it in the session.
             reg["registerError"]=why
-            steps.append("agent-intercom: registering this session for live push failed: %s. Tell the user. "
+            if on(): steps.append("agent-intercom: registering this session for live push failed: %s. Tell the user. "
                 "Until it is fixed, messages from other agents reach you only through the mail_check tool." % why)
         dirty=True
 except Exception: pass
 asks=reg.get("asks",1 if reg.get("asked") else 0)
-mine=[]
-for t in glob.glob(os.path.join(e["ROOT"],e["AGENT"]+".*","thread")) if conv and isinstance(conv,str) else []:
-    try:
-        if open(t).read()==conv: mine.append(os.path.dirname(t))
-    except OSError: pass # a mailbox deleted meanwhile
-on=bool(mine) or (isinstance(conv,str) and bool(re.fullmatch(r"[\w-]+",conv)) and os.path.exists(os.path.join(e["ROOT"],".registered",e["AGENT"]+"."+conv)))
-if on and not reg.get("csrfToken"):
+if not reg.get("csrfToken") and on():
     # Ask once, and once more if the first registration was never picked up or was rejected. SessionStart and the
     # first PreInvocation both run before the first model call, so only PreInvocation asks, or both asks would be
     # spent before the model has acted once.
@@ -130,7 +138,7 @@ if on and not reg.get("csrfToken"):
         reg["asks"]=asks+1
         dirty=True
     else:
-        for box in mine:
+        for box in mine():
             n=len(glob.glob(os.path.join(box,"inbox","*.json")))
             if n: steps.append("agent-intercom: you have %d unread message(s) from other agents. Call mail_check to read them." % n)
 if dirty:
