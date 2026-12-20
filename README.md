@@ -85,12 +85,14 @@ agent-intercom launch . --team nine --project demo --strong
 
 - **Four** opens one tab. The Codex liaison checks readiness with the Codex PM, who asks the Gemini implementer and Claude reviewer.
 - **Nine** opens three tabs. Codex takes liaison, advisor, lead, PM and one builder. Claude takes QA, design and one builder. Gemini takes the third builder. The lead checks readiness with the other eight and reports to the liaison.
-- **`--strong`** selects `gpt-6.3-astra` for Codex and `fable` for Claude, both at `xhigh`. Gemini keeps its default. Omit the flag for each CLI's defaults.
+- **`--strong`** selects `gpt-6.3-astra` for Codex and `fable` for Claude, both at `xhigh`. It connects Codex to its shared local daemon with `--remote unix://` so the effort override keeps live push working. Gemini keeps its default. Omit the flag for each CLI's defaults.
 - **`--project`** sets the nickname prefix, for example `demo-liaison` with `--project demo`. Use up to 17 letters, digits, underscores or hyphens, without a leading hyphen. By default the launcher uses the folder name, shortening long or unsuitable names with a stable suffix.
 
 The launcher sends setup prompts only to new panes at a shell. Check readiness in the **liaison** pane for either preset. Startup grants no permission to start project work or release.
 
 ### Resume or replace a team
+
+If a Codex pane from an earlier `--strong` launch appears offline, exit Codex in that pane and run `codex resume --remote unix:// <session-id>` with the ID printed on exit. Check `agent-intercom list` before resuming work.
 
 To replace one member, give the new session the team skill, roster location and intended nickname. For a full team change, launch the new preset with the same project directory and prefix. Each incoming agent asks the current holder for a handoff before taking an occupied nickname. The coordinators account for duties that move between roles.
 

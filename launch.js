@@ -11,7 +11,7 @@ const help = `agent-intercom launch <repo> --team four|nine [--project name] [--
   --team four     Codex liaison and PM, Gemini implementer, Claude reviewer
   --team nine     liaison, advisor, lead, QA, design, PM and three builders
   --project name  nickname prefix, 1–17 letters, digits, _ or - without a leading dash. Defaults to the folder name, shortened if needed
-  --strong        Codex gpt-6.3-astra and Claude fable at xhigh, Gemini unchanged
+  --strong        Codex gpt-6.3-astra on the shared local daemon and Claude fable at xhigh, Gemini unchanged
   --dry-run       preview the directory, names and commands without Herdr or live checks
   --help, -h      show this help
 
@@ -41,7 +41,8 @@ function prefix(name) {
 function command(role, strong) {
   if (role === 'builder-gemini') return 'agy -i';
   if (['qa', 'design', 'builder-claude'].includes(role)) return strong ? 'claude --model fable --effort xhigh' : 'claude';
-  return strong ? `codex --model gpt-6.3-astra -c 'model_reasoning_effort="xhigh"'` : 'codex';
+  // Without an explicit endpoint, -c can put Codex in embedded mode, invisible to live push.
+  return strong ? `codex --remote unix:// --model gpt-6.3-astra -c 'model_reasoning_effort="xhigh"'` : 'codex';
 }
 
 function brief(team, project, role, holders) {

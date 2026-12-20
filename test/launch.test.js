@@ -135,7 +135,9 @@ test('four and nine use distinct new shell panes and submit only readiness promp
     const runs = r.calls.filter(([, verb]) => verb === 'run');
     assert.equal(new Set(runs.map(([, , id]) => id)).size, count);
     const commands = runs.map(([, , , cmd]) => cmd);
-    assert.equal(commands.filter((s) => s.startsWith(`codex --model gpt-6.3-astra -c 'model_reasoning_effort="xhigh"'`)).length, codex);
+    const strongCodex = `codex --remote unix:// --model gpt-6.3-astra -c 'model_reasoning_effort="xhigh"'`;
+    assert.equal(commands.filter((s) => s.startsWith(strongCodex)).length, codex);
+    assert.equal(r.stdout.split('\n').filter((s) => s.endsWith(strongCodex)).length, codex);
     assert.equal(commands.filter((s) => s.startsWith('claude --model fable --effort xhigh')).length, claude);
     assert.equal(commands.filter((s) => s.startsWith("agy -i 'You are demo-builder-gemini")).length, 1);
     for (const call of runs) {
