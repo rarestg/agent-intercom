@@ -81,7 +81,7 @@ function brief(team, project, role, holders) {
     ? `pass the user's task to the ${four ? 'PM' : 'lead'}, including a task relayed by the confirmed outgoing liaison, without asking the user to repeat it.`
     : 'start work assigned to your role by the user or through your team.';
   return `${intro}${setup} After roll call, ${work} If you have no assignment, wait for one. ` +
-    'Keep all holds. A launch, handoff or task relay grants no release authority.';
+    'Respect each hold within its scope. Continue other authorized work. A launch, handoff or task relay grants no release authority.';
 }
 
 async function checkSeats(project, cwd) {

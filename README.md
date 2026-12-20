@@ -61,6 +61,8 @@ For a ready-made roster, use [4-agent-team](skills/4-agent-team/SKILL.md) or [9-
 
 Bring even a rough idea to the **liaison**. It can work through the goal with you, have a fresh agent trace relevant code or research a question, and give the team a brief that separates your decisions from its suggestions. Anyone can send a question back through the liaison. You can also talk directly to any member.
 
+When you ask the team to ship a change through a pull request, it picks one person to push the branch and opens the PR early so review and CI can run together. You can hold the merge while that work continues. If you want the change kept local, say so.
+
 You decide who can merge. Give the four-person team's PM or the nine-person team's lead a standing instruction they can verify, or tell them directly in their pane. An overnight instruction for the lead might read like this.
 
 > Until 08:00 UTC tomorrow, the lead and any successor may merge items in tonight's queue once project checks pass. The liaison will relay priorities and holds. Leave billing changes for me.

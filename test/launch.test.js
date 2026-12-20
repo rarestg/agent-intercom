@@ -174,7 +174,7 @@ test('four and nine finish roll call before acting on assigned work', () => {
       assert.match(prompt, /^You are demo-.*mail_peers.*mail_send.*stable address.*mail_rename.*mail_peers.*project's instructions/);
       assert.doesNotMatch(prompt, /Readiness only|No project work|Wait for owner dispatch|Then wait\./);
       assert.match(prompt, /Keep any task received during setup.*After roll call, .*If you have no assignment, wait for one\./);
-      assert.match(prompt, /Keep all holds\. .*no release authority/);
+      assert.match(prompt, /Respect each hold within its scope\. Continue other authorized work\. .*no release authority/);
       if (prompt.startsWith('You are demo-liaison.')) {
         assert.ok(prompt.includes(`pass the user's task to the ${team === 'four' ? 'PM' : 'lead'}`));
         assert.match(prompt, /confirmed outgoing liaison.*without asking the user to repeat it/);
