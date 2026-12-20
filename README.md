@@ -89,7 +89,7 @@ agent-intercom launch . --team nine --project demo --strong
 - **`--yolo`** skips tool approvals for every seat and disables the Codex sandbox. Use it only in an isolated environment you trust. It passes `--yolo` to Codex and `--dangerously-skip-permissions` to Claude and agy. Omit it to keep each CLI's permission settings. It works with or without `--strong`.
 - **`--project`** sets the nickname prefix, for example `demo-liaison` with `--project demo`. Use up to 17 letters, digits, underscores or hyphens, without a leading hyphen. By default the launcher uses the folder name, shortening long or unsuitable names with a stable suffix.
 
-The launcher sends setup prompts only to new panes at a shell. Check readiness in the **liaison** pane for either preset. Startup grants no permission to start project work or release.
+The launcher sends setup prompts only to new panes at a shell. Give your task to the **liaison** before or after roll call. Once ready, the team starts assigned work, including a task passed on by the outgoing liaison during a confirmed handoff. You only need to give the task once. With no assignment the team waits. Release permissions and holds stay in effect.
 
 ### Resume or replace a team
 

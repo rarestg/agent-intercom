@@ -16,7 +16,7 @@ const help = `agent-intercom launch <repo> --team four|nine [--project name] [--
   --dry-run       preview the directory, names and commands without Herdr or live checks
   --help, -h      show this help
 
-Run inside Herdr for readiness only. Talk to the liaison for either team.
+Run inside Herdr. Give the task once to the liaison for either team. Work starts after roll call.
 Existing seats require an explicit handoff. Inspect a partial launch before retrying.
   agent-intercom launch . --team four --dry-run
   agent-intercom launch . --team nine --project demo --strong`;
@@ -62,18 +62,26 @@ function brief(team, project, role, holders) {
     'For a handoff, confirm the project and wait for the holder to release the name and tell you. ' +
     'Take the free name with mail_rename. Recheck mail_peers for one online holder. ' +
     `For missing skills, silence or uncertainty ask ${contact}. ` +
-    "Readiness only. No project work or release authority. Follow the project's instructions. ";
+    "Follow the project's instructions. Keep any task received during setup for after roll call. ";
+  let setup;
   if (role === lead) {
     const previous = holders.get('lead') || holders.get('liaison') || holders.values().next().value;
     const bridge = previous ? `Check with ${previous} and the prior team for unmatched duties. ` : '';
-    return intro + bridge + `Verify one reply per seat in this directory for all ${team}. ` +
+    setup = bridge + `Verify one reply per seat in this directory for all ${team}. ` +
       (four ? 'Check via the PM. Report to the owner here.' : 'Run roll call. Report to the incoming liaison.') +
-      ' Use the team skill for a smaller crew. Wait for owner dispatch.';
+      ' Use the team skill for a smaller crew.';
+  } else if (role === 'liaison') {
+    setup = "Confirm readiness to the incoming lead. Bring blockers and the lead's report to the owner here.";
+  } else {
+    const upstream = four && role.startsWith('builder-') ? 'build-pm' : lead;
+    setup = (four && role === 'build-pm' ? 'Check both builders first. ' : '') +
+      `Confirm directory, role and readiness with incoming ${project}-${upstream} when asked.`;
   }
-  if (role === 'liaison') return intro + "Confirm readiness to the incoming lead. Bring blockers and the lead's report to the owner here. Wait for owner dispatch.";
-  const upstream = four && role.startsWith('builder-') ? 'build-pm' : lead;
-  return intro + (four && role === 'build-pm' ? 'Check both builders first. ' : '') +
-    `Confirm directory, role and readiness with incoming ${project}-${upstream} when asked. Then wait.`;
+  const work = role === 'liaison'
+    ? `pass the user's task to the ${four ? 'PM' : 'lead'}, including a task relayed by the confirmed outgoing liaison, without asking the user to repeat it.`
+    : 'start work assigned to your role by the user or through your team.';
+  return `${intro}${setup} After roll call, ${work} If you have no assignment, wait for one. ` +
+    'Keep all holds. A launch, handoff or task relay grants no release authority.';
 }
 
 async function checkSeats(project, cwd) {
@@ -161,6 +169,6 @@ module.exports = async function launch(args, has) {
     const prompt = brief(team, project, role, holders).replaceAll("'", "'\\''");
     herdr('pane', 'run', id, `${command(role, values)} '${prompt}'`);
   }
-  console.log(`Startup prompts sent. Confirm readiness in ${project}-liaison before dispatch.`);
+  console.log(`Startup prompts sent. Check the readiness report in ${project}-liaison.`);
 };
 module.exports.help = help;

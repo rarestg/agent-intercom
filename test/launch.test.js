@@ -107,6 +107,7 @@ test('replace nine with four through explicit handoffs even if a holder disappea
   assert.equal(r.status, 0, r.stderr);
   const commands = r.calls.filter(([, verb]) => verb === 'run').map((args) => args[3]);
   assert.match(commands[0], /gemini\.3333.*handoff even if the name now looks free.*gemini\.2222.*unmatched duties/);
+  assert.match(commands[0], /confirmed outgoing liaison/);
   const builder = commands.find((s) => s.startsWith('agy -i'));
   assert.match(builder, /incoming demo-liaison once uniquely named.*exclude gemini\.3333/);
   assert.match(builder, /mail_send.*introduce yourself to gemini\.4444.*handoff.*wait for the holder to release.*mail_rename.*mail_peers/);
@@ -141,11 +142,11 @@ test('--yolo uses each CLI’s permission flag and leaves agy -i next to the pro
   }
 });
 
-test('four and nine use distinct new shell panes and submit only readiness prompts', () => {
+test('four and nine finish roll call before acting on assigned work', () => {
   for (const [team, count, codex, claude] of [['four', 4, 2, 1], ['nine', 9, 5, 3]]) {
     const r = run(['launch', '.', '--team', team, '--project', 'demo', '--strong'], inside);
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /Confirm readiness in demo-liaison/);
+    assert.match(r.stdout, /readiness report in demo-liaison/);
     const made = r.calls.filter(([, verb]) => ['create', 'split'].includes(verb));
     assert.equal(made.length, count);
     assert.equal(made.filter(([kind]) => kind === 'workspace').length, 1);
@@ -170,7 +171,16 @@ test('four and nine use distinct new shell panes and submit only readiness promp
       const argv = spawnSync('/bin/sh', ['-c', `printf '%s\\n' ${cmd}`], { encoding: 'utf8', env: { PATH: home } });
       assert.equal(argv.status, 0, argv.stderr);
       const prompt = argv.stdout.trim().split('\n').at(-1);
-      assert.match(prompt, /^You are demo-.*mail_peers.*mail_send.*stable address.*mail_rename.*mail_peers.*Readiness only.*No project work.*project's instructions/);
+      assert.match(prompt, /^You are demo-.*mail_peers.*mail_send.*stable address.*mail_rename.*mail_peers.*project's instructions/);
+      assert.doesNotMatch(prompt, /Readiness only|No project work|Wait for owner dispatch|Then wait\./);
+      assert.match(prompt, /Keep any task received during setup.*After roll call, .*If you have no assignment, wait for one\./);
+      assert.match(prompt, /Keep all holds\. .*no release authority/);
+      if (prompt.startsWith('You are demo-liaison.')) {
+        assert.ok(prompt.includes(`pass the user's task to the ${team === 'four' ? 'PM' : 'lead'}`));
+        assert.match(prompt, /confirmed outgoing liaison.*without asking the user to repeat it/);
+      } else {
+        assert.match(prompt, /start work assigned .*through your team/);
+      }
       assert.ok(prompt.includes(`Load the ${count}-agent-team skill`));
       assert.ok(!cmd.includes(cwd));
     }

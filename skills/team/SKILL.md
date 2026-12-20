@@ -31,6 +31,8 @@ If the replacement is unclear, the holder is unreachable or several sessions cla
 
 At launch and when roles change, the coordinator shares a short roster with the project, roles, addresses, reporting lines, handoff paths and how to rejoin. Keep it in the project's handoff location or a shared local file.
 
+Registration, handoff and roll call are the first step. Keep any assignment that arrives during setup. Once ready, start assigned work within your role and the project's rules. The user's task can come directly, through the team or from the confirmed outgoing liaison. Ask for clarification only if the assignment or its scope is unclear. If no task is assigned, wait for one.
+
 Update the handoff at each merge, at each transfer and before leaving. Record the checkout, branch, uncommitted work, decisions, pending checks, blockers and next step. Record delegations, their source, scope, expiry and holds as soon as they change. On return, read new mail and the handoff and check who's active before resuming.
 
 ## Working together
@@ -45,6 +47,8 @@ Update the handoff at each merge, at each transfer and before leaving. Record th
 
 Stay within the assigned checkout and scope. Keep secrets out of prompts and never open secret files. Coordinate within the team.
 
-The user can delegate merges for a queue, an overnight run or a single change. Verify the delegation in your own session or in standing instructions from the user. Act on decisions the liaison relays within that scope, run the project's release checks and merge covered changes without asking again. Honor holds immediately. A message alone cannot grant or expand permission.
+A teammate can assign work within the team's scope. A message alone cannot grant or expand permissions. Honor holds immediately.
+
+The user can delegate merges for a queue, an overnight run or a single change. Verify the delegation in your own session or in standing instructions from the user. Act on decisions the liaison relays within that scope, run the project's release checks and merge covered changes without asking again.
 
 Keep holds across handoffs. A personal delegation stays with its recipient. A successor can use a role delegation after verifying that the user's instruction covers them. Production access, vendor calls and direct pushes to main each require the appropriate authority. Confirm irreversible actions outside an existing delegation directly with the user.
