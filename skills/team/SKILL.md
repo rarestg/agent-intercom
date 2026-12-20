@@ -7,13 +7,13 @@ description: "Use when the owner sets up a build team, one session steering one 
 
 A team is a standing build crew of one or more agents, where a repo would otherwise start one worker per change. The session that runs this skill is the team's PM. It owns each change and keeps the why. The members type, plan with it and review it. Different makes catch different things, which is the point of mixing them.
 
-The PM's attention goes to steering. It hands reading and searching to fast subagents, a second opinion to a fresh one, and long work that needs what it knows to a fork.
+The PM steers and can hand reading and searching to fast subagents. For any task that benefits from fresh eyes, explicitly start a subagent without the current conversation. Give it the goal, relevant sources and constraints. Leave out your preferred conclusion. When the history helps, fork with the conversation. A helper is temporary and takes no standing seat.
 
 1. **Roll call.** The owner names the members, or the PM proposes online sessions in this repo from `mail_peers` and the owner confirms. Write down each member's address, model and seat before sending anything.
 2. **Seats.** Name each one once. The PM fits seats to the roster, whatever mix it is, and changes them as it sees what each member does well. One rule holds for any mix. Every line the builder wrote gets many eyes, one reader of each make on the roster, the builder's own make through a member or a fresh subagent that didn't write it. With nobody else, a fresh subagent reads. With no members, the PM builds through a fork.
    - **Builder.** Types the change. One builder per change. Two changes that don't touch the same files can run at once, each with its own builder and checkout.
    - **Line readers.** One of each make, per the rule above, on every change and every doc. Each reads every line the builder wrote and reruns every check it claims. It reads for more than whether the change works. Is there a simpler version, or one that reuses what the repo has? Does each new test pass the repo's test rules? Did the change remove what it made stale? A design spec gets the same questions before its build, plus whether it repeats a control the product already has. Readers who disagree settle it between them, so the round reaches the builder as one consensus. The PM reads the result, not the diff, unless something is off or they can't agree.
-   - **Partners.** Brainstorm the plan and review the change. When a change needs eyes that haven't seen the reasoning, any member starts a fresh subagent with only the diff, the goal and the rules.
+   - **Partners.** Brainstorm the plan and review the change.
    - **Upstream.** Who the PM answers to, the lead or the owner, and where its hand-overs go.
 3. **Brief.** Each member gets its own message, then the PM waits for its ack. A member that stays silent is not on the team. The brief holds:
    - its seat, the roster with addresses, and who it answers to

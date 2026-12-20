@@ -7,6 +7,10 @@ description: "Use when the owner has opened several sessions for one project and
 
 The full team is nine sessions. Nine is the most, not the least. The job and the roster decide which seats exist. The session that runs this skill is the liaison.
 
+With `agent-intercom launch`, keep the assigned seats and skip manual seating and kick-off. The lead runs the readiness check. Wait for owner dispatch before work.
+
+For any task that benefits from fresh eyes, explicitly start a subagent without the current conversation. Give it the goal, relevant sources and constraints. Leave out your preferred conclusion. When the history helps, fork with the conversation. A helper is temporary and takes no standing seat.
+
 - **Steering.** The liaison carries the owner's words to the team and the team's questions to the owner, and builds nothing. The lead owns the queue and the seating, decides risky items under the owner's rule, and merges.
 - **Specialists.** Design rules on how things look. QA tests changes as a user would. Each is the only reader of its kind, and both answer to the lead.
 - **Build lane.** The build PM runs the `team` skill over three builders, one of each make where the roster allows. One is the main builder and writes the change, and that seat can move. Beyond what `team` asks before a hand-over, how it checks its own work is up to it. The other two brainstorm every plan together and both read every change. `team` rules the rest of the lane. The build PM holds the high-level picture, so anyone can ask it what's going on and why without interrupting the builders. It answers to the lead.

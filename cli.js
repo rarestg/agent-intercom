@@ -352,6 +352,9 @@ switch (cmd) {
   case 'uninstall':
     uninstall();
     break;
+  case 'launch':
+    require('./launch')(rest, has).catch((error) => { console.error(`launch: ${error.message}`); process.exitCode = 1; });
+    break;
   case 'list':
   case 'status':
     list();
@@ -364,11 +367,14 @@ switch (cmd) {
     watch(require('./pushd.js').folder(rest[0])); // before watch makes the folder, so a nicknamed name never gets its own
     break;
   default:
+    if (cmd === 'help' && rest[0] === 'launch') { console.log(require('./launch').help); break; }
     console.log(`agent-intercom <command>
 
   install [--only claude|codex|gemini] [--claude-name N] [--codex-name N] [--gemini-name N] [--no-push]
                    add the server to each CLI, start the push daemon, add the skills and this command
   uninstall        remove all of that
+  launch <repo> --team four|nine [--project name] [--strong] [--dry-run]
+                   start a team in Herdr, or preview it anywhere. See launch --help
   push install     run the push daemon as a login service (launchd / systemd --user)
   push uninstall
   push run         run the push daemon in the foreground

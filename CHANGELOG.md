@@ -5,6 +5,7 @@ All notable changes to this project. Versions follow [semver](https://semver.org
 ## [Unreleased]
 
 ### Added
+- The `4-agent-team` skill for a liaison, a build PM, an implementer and a reviewer. Use `agent-intercom launch` to start four or nine fresh sessions in Herdr, or preview the team anywhere with `--dry-run`.
 - `mail_send`, `mail_peers` and `agent-intercom list` report when the push daemon is down or a Claude session has no push socket, using a daemon heartbeat in `.pushd.alive`. `mail_send` also reports when sending to a custom name or when push cannot reach the sender's own session.
 - Lint with Biome on `npm run lint` and in CI, with zero installed dependencies.
 - Nicknames. A session takes one with the new `mail_rename` tool, for example when told "register on intercom as builder-3", and `codex.4f2a` then shows as `codex.4f2a.builder-3` in `mail_peers`, in message headers and in `agent-intercom list`. The mailbox folder keeps its name, so nothing moves when a nickname changes. Mail reaches the session with or without its current nickname, and replies go to the folder name. A plain or custom mailbox such as `codex` or `claude-api` takes no nickname.

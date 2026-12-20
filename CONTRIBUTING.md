@@ -21,7 +21,8 @@ node cli.js push run
 | File | What it does |
 | --- | --- |
 | `server.js` | The MCP stdio server for `mail_send`, `mail_check`, `mail_peers` and `mail_rename` |
-| `cli.js` | Commands `install`, `uninstall`, `push`, `list`, `clean` and `watch` |
+| `cli.js` | Commands `install`, `uninstall`, `launch`, `push`, `list`, `clean` and `watch` |
+| `launch.js` | Team previews and startup in Herdr |
 | `pushd.js` | Watches the mailbox and pushes into live sessions |
 | `codex-ws.js` | JSON-RPC client for the Codex app-server daemon |
 | `agy-register.sh` | Antigravity session hook and self-registration |

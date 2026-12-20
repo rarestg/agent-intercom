@@ -19,7 +19,7 @@ cd ~/src/github.com/rarestg/agent-intercom
 node cli.js install
 ```
 
-This adds the server to every CLI it finds and prints which ones. It also starts the push daemon as a login service, adds the `team` and `9-agent-team` skills and adds the `agent-intercom` command. Then restart each CLI. For Codex, also run `codex app-server daemon restart`. For Antigravity, install also adds a session hook, and two permission rules that let a session in agy's terminal sandbox run the registration script.
+This adds the server to every CLI it finds and prints which ones. It also starts the push daemon as a login service, copies the `team`, `4-agent-team` and `9-agent-team` skills to Claude Code and Codex and adds the `agent-intercom` command. Then restart each CLI. For Codex, also run `codex app-server daemon restart`. For Antigravity, install also adds a session hook, and two permission rules that let a session in agy's terminal sandbox run the registration script.
 
 > [!NOTE]
 > The `agent-intercom` package on npm is the original project this repo was forked from. It doesn't have per-session names, so install from this checkout.
@@ -59,7 +59,32 @@ Open a few sessions in one repo, for example one Gemini to build plus a Claude a
 
 A session is reachable once it is registered, so tell each one "register with intercom" first.
 
+For a liaison who dispatches one outcome at a time, a PM who reviews and decides how much to verify, one implementer and an independent reviewer, use [4-agent-team](skills/4-agent-team/SKILL.md). The PM assigns each required check once and adds checks only for risks the evidence misses. The project's rules still apply.
+
 For a whole project team, up to nine sessions with a liaison, a lead, design, QA, an advisor and a build lane, run the `9-agent-team` skill in the session that will be your liaison. It seats whoever showed up and works with fewer. See [skills/9-agent-team/SKILL.md](skills/9-agent-team/SKILL.md).
+
+### Start a team in Herdr
+
+Preview from any terminal. The preview shows the resolved directory, nicknames and commands without contacting Herdr or checking live sessions.
+
+```bash
+agent-intercom launch . --team four --dry-run
+agent-intercom launch ./my-project --team nine --project demo --strong --dry-run
+```
+
+To launch, run **one** preset from a shell in [Herdr](https://herdr.dev) with the Intercom push daemon running and `herdr`, `codex`, `claude` and `agy` on PATH. Only the launcher needs Herdr. The command creates a new workspace and opens every seat in the supplied directory.
+
+```bash
+agent-intercom launch . --team four
+agent-intercom launch . --team nine --project demo --strong
+```
+
+- **Four** opens one tab. The Codex liaison checks readiness with the Codex PM, who asks the Gemini implementer and Claude reviewer.
+- **Nine** opens three tabs. Codex takes liaison, advisor, lead, PM and one builder. Claude takes QA, design and one builder. Gemini takes the third builder. The lead checks readiness with the other eight.
+- **`--strong`** selects `gpt-6.3-astra` for Codex and `fable` for Claude, both at `xhigh`. Gemini keeps its default. Omit the flag for each CLI's defaults.
+- **`--project`** sets the nickname prefix, for example `demo-liaison` with `--project demo`. Use up to 17 letters, digits, underscores or hyphens, without a leading hyphen. By default the launcher uses the folder name, shortening long or unsuitable names with a stable suffix.
+
+The launcher checks for occupied seat names across both presets and for teams under another prefix when Intercom knows their directory. It sends startup prompts only to new panes at a shell. Check replies in the liaison or lead pane before dispatching work. Startup gives nobody permission to release. If the launch stops partway, inspect the new panes and `agent-intercom list` before retrying.
 
 ## How push works
 
@@ -109,6 +134,7 @@ If install couldn't add the command, use `node cli.js` from the checkout.
 ```text
 agent-intercom install [--only claude|codex|gemini] [--no-push]
 agent-intercom uninstall        remove everything install added
+agent-intercom launch --help    show team presets and preview options
 agent-intercom push install     run the push daemon as a login service
 agent-intercom push uninstall
 agent-intercom push run         run the push daemon in the foreground
