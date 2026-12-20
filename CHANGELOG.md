@@ -5,10 +5,11 @@ All notable changes to this project. Versions follow [semver](https://semver.org
 ## [Unreleased]
 
 ### Added
+- The `4-agent-team` skill for a liaison, a build PM, an implementer and a reviewer. Use `agent-intercom launch` to start four or nine fresh sessions in Herdr, or preview the team anywhere with `--dry-run`.
 - `mail_send`, `mail_peers` and `agent-intercom list` report when the push daemon is down or a Claude session has no push socket, using a daemon heartbeat in `.pushd.alive`. `mail_send` also reports when sending to a custom name or when push cannot reach the sender's own session.
 - Lint with Biome on `npm run lint` and in CI, with zero installed dependencies.
 - Nicknames. A session takes one with the new `mail_rename` tool, for example when told "register on intercom as builder-3", and `codex.4f2a` then shows as `codex.4f2a.builder-3` in `mail_peers`, in message headers and in `agent-intercom list`. The mailbox folder keeps its name, so nothing moves when a nickname changes. Mail reaches the session with or without its current nickname, and replies go to the folder name. A plain or custom mailbox such as `codex` or `claude-api` takes no nickname.
-- The `9-agent-team` skill. Run it in the liaison's session to seat a project team of up to nine sessions, start each seat and step back. It works with fewer sessions and points to `team` for the build lane. Its roster file lists each seat by nickname with one line to paste after a restart, so a restart seats nobody again.
+- The `9-agent-team` skill. Both presets direct the user to the liaison, keep a roster for restarts and request handoffs from existing members. Use `team` for smaller groups or any mix of models.
 
 ### Fixed
 - An Antigravity session that skips the ask to register is asked once more before its next model call. The hook runs for `SessionStart` and `PreInvocation`, which both come before the first model call, so both asks were spent at once and the session saw the same message twice. Now `SessionStart` only records the session and `PreInvocation` asks.

@@ -88,8 +88,10 @@ test('install adds the skills for Claude Code and Codex, and uninstall removes o
   const sh = (...args) => spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', env: { HOME: home, PATH: '/usr/bin:/bin', AGENT_MAIL_DIR: dir, npm_config_prefix: path.join(home, 'npm') }, timeout: 5000 });
   sh('install', '--no-push');
   assert.match(fs.readFileSync(path.join(home, '.claude', 'skills', 'team', 'SKILL.md'), 'utf8'), /^name: team$/m);
+  assert.match(fs.readFileSync(path.join(home, '.agents', 'skills', '4-agent-team', 'SKILL.md'), 'utf8'), /^name: 4-agent-team$/m);
   assert.strictEqual(fs.readFileSync(path.join(home, '.agents', 'skills', 'team', 'SKILL.md'), 'utf8'), 'mine');
   sh('uninstall');
   assert.ok(!fs.existsSync(path.join(home, '.claude', 'skills', 'team')));
+  assert.ok(!fs.existsSync(path.join(home, '.agents', 'skills', '4-agent-team')));
   assert.strictEqual(fs.readFileSync(path.join(home, '.agents', 'skills', 'team', 'SKILL.md'), 'utf8'), 'mine');
 });
