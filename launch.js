@@ -15,7 +15,8 @@ const help = `agent-intercom launch <repo> --team four|nine [--project name] [--
   --dry-run       preview the directory, names and commands without Herdr or live checks
   --help, -h      show this help
 
-Run inside Herdr to open fresh panes for readiness only.
+Run inside Herdr for readiness only. Talk to the liaison for either team.
+Existing seats require an explicit handoff. Inspect a partial launch before retrying.
   agent-intercom launch . --team four --dry-run
   agent-intercom launch . --team nine --project demo --strong`;
 
@@ -43,36 +44,50 @@ function command(role, strong) {
   return strong ? `codex --model gpt-6.3-astra -c 'model_reasoning_effort="xhigh"'` : 'codex';
 }
 
-function brief(team, project, role) {
+function brief(team, project, role, holders) {
   const four = team === 'four';
-  const job = four ? { 'builder-claude': 'reviewer only', 'builder-gemini': 'implementer' }[role] || role : role;
+  const job = four && { 'builder-claude': 'reviewer only', 'builder-gemini': 'implementer' }[role];
   const lead = four ? 'liaison' : 'lead';
-  const pm = four && role === 'build-pm';
-  const upstream = four && role.startsWith('builder-') ? 'build-pm' : lead;
-  const nick = `${project}-${role}`;
-  const intro = `You are ${nick}, the ${job}. Call mail_peers first. If another online session holds ${nick}, stop. Otherwise take ${nick} with mail_rename. ` +
-    `This is the ${four ? 4 : 9}-agent-team launcher. Registration and readiness only. No project work, delegation or release authority. ` +
-    "Use current full addresses. Wait for owner dispatch after roll call and read the project's instructions before work. ";
+  const coordinator = role === lead ? 'liaison' : lead;
+  const contact = role === 'liaison' ? 'the owner here' :
+    `incoming ${project}-${coordinator} once uniquely named${holders.has(coordinator) ? ` (exclude ${holders.get(coordinator)})` : ''}`;
+  const holder = holders.get(role);
+  const intro = `You are ${project}-${role}${job ? `, the ${job}` : ''}. Call mail_peers first. Load the ${four ? 4 : 9}-agent-team skill. ` +
+    (holder ? `Use mail_send to introduce yourself to ${holder} and request a handoff even if the name now looks free. ` :
+      'If the name is taken, use mail_send to introduce yourself to the holder by stable address and request a handoff. ') +
+    'For a handoff, confirm the project and wait for the holder to release the name and tell you. ' +
+    'Take the free name with mail_rename. Recheck mail_peers for one online holder. ' +
+    `For missing skills, silence or uncertainty ask ${contact}. ` +
+    "Readiness only. No project work or release authority. Follow the project's instructions. ";
   if (role === lead) {
-    const seats = teams[team].flatMap(([, names]) => names).join(', ');
-    return intro + `Allow two minutes for exactly one online ${project}- seat per role: ${seats}. Stop on missing or duplicate seats. ` +
-      `Ask ${four ? `only ${project}-build-pm` : 'each other seat'} to confirm the directory, role and readiness. Report replies or blockers to the owner and wait.`;
+    const previous = holders.get('lead') || holders.get('liaison') || holders.values().next().value;
+    const bridge = previous ? `Check with ${previous} and the prior team for unmatched duties. ` : '';
+    return intro + bridge + `Verify one reply per seat in this directory for all ${team}. ` +
+      (four ? 'Check via the PM. Report to the owner here.' : 'Run roll call. Report to the incoming liaison.') +
+      ' Use the team skill for a smaller crew. Wait for owner dispatch.';
   }
-  return intro + `Wait for ${project}-${upstream} to ask. ` +
-    (pm ? `Check readiness with ${project}-builder-gemini and ${project}-builder-claude first. ` : '') +
-    'Reply only to the requester with the directory, role and readiness or a blocker. Then wait.';
+  if (role === 'liaison') return intro + "Confirm readiness to the incoming lead. Bring blockers and the lead's report to the owner here. Wait for owner dispatch.";
+  const upstream = four && role.startsWith('builder-') ? 'build-pm' : lead;
+  return intro + (four && role === 'build-pm' ? 'Check both builders first. ' : '') +
+    `Confirm directory, role and readiness with incoming ${project}-${upstream} when asked. Then wait.`;
 }
 
 async function checkSeats(project, cwd) {
   if (!fs.existsSync(path.join(ROOT, '.pushd.alive')) || !pushdAlive()) throw new Error('Check the Intercom push daemon before launching.');
+  const holders = new Map();
   for (const box of await mailboxes()) {
     if (!box.nick || (!box.live && box.known && !box.remote)) continue;
     if (!roles.some((role) => box.nick.endsWith(`-${role}`))) continue;
-    const sameName = roles.some((role) => box.nick === `${project}-${role}`);
-    if (sameName || (box.cwd && fs.existsSync(box.cwd) && fs.realpathSync(box.cwd) === cwd)) {
+    const role = roles.find((r) => box.nick === `${project}-${r}`);
+    const sameDir = box.cwd && fs.existsSync(box.cwd) && fs.realpathSync(box.cwd) === cwd;
+    if (!role && !sameDir) continue;
+    if (!role || (box.cwd && !sameDir) || !box.known || box.remote || box.sessions > 1 ||
+        !/^(claude|codex|gemini)\.[\w-]+$/.test(box.name) || holders.has(role)) {
       throw new Error(`Check the existing seat ${box.name}.${box.nick} in agent-intercom list before launching.`);
     }
+    holders.set(role, box.name);
   }
+  return holders;
 }
 
 function herdr(...args) {
@@ -133,14 +148,15 @@ module.exports = async function launch(args, has) {
   if (values['dry-run']) return console.log('Preview only. No live checks or panes.');
   if (process.env.HERDR_ENV !== '1') throw new Error('Run inside Herdr or add --dry-run to preview.');
   for (const tool of ['herdr', 'codex', 'claude', 'agy']) if (!has(tool)) throw new Error(`Put ${tool} on PATH before launching.`);
-  await checkSeats(project, cwd);
+  const holders = await checkSeats(project, cwd);
+  for (const [role, address] of holders) console.log(`Handoff required for ${project}-${role} from ${address}.`);
   const panes = layout(teams[team], project, cwd);
   for (const [id, role] of panes) {
     const info = herdr('pane', 'process-info', '--pane', id)?.process_info;
     if (!info?.shell_pid || info.shell_pid !== info.foreground_process_group_id) throw new Error(`${id} is not at the shell. Check the new workspace.`);
-    const prompt = brief(team, project, role).replaceAll("'", "'\\''");
+    const prompt = brief(team, project, role, holders).replaceAll("'", "'\\''");
     herdr('pane', 'run', id, `${command(role, strong)} '${prompt}'`);
   }
-  console.log(`Startup prompts sent. Confirm readiness in ${project}-${team === 'four' ? 'liaison' : 'lead'} before dispatch.`);
+  console.log(`Startup prompts sent. Confirm readiness in ${project}-liaison before dispatch.`);
 };
 module.exports.help = help;

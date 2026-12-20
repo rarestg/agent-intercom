@@ -42,7 +42,9 @@ const four = ['launch', '.', '--team', 'four', '--project', 'demo'];
 test('help and previews work without Herdr, agent CLIs or a mailbox', () => {
   assert.match(run(['--help']).stdout, /launch <repo>/);
   for (const args of [['launch', '--help'], ['launch', '-h'], ['help', 'launch']]) {
-    assert.match(run(args).stdout, /--dry-run.*\n.*--help, -h/);
+    const output = run(args).stdout;
+    assert.match(output, /--dry-run.*\n.*--help, -h/);
+    assert.match(output, /liaison for either team/);
   }
   const args = ['launch', '.', '--team', 'four', '--dry-run'];
   const r = run(args, { PATH: '', HERDR_ENV: '1', AGENT_MAIL_DIR: path.join(home, 'missing') });
@@ -64,23 +66,49 @@ test('ambiguous launches and misspelled preview options fail before touching Her
   }
 });
 
-test('hold for a missing daemon, any occupied seat across rosters or a renamed team in the same directory', () => {
-  assert.match(run(four, { ...inside, AGENT_MAIL_DIR: path.join(home, 'missing') }).stderr, /push daemon/);
-  const box = path.join(mail, 'gemini.1111');
+function seat(t, address, nick, dir) {
+  const box = path.join(mail, address);
   fs.mkdirSync(path.join(box, 'inbox'), { recursive: true });
   fs.mkdirSync(path.join(box, 'pids'));
   fs.writeFileSync(path.join(box, 'pids', String(process.pid)), '');
-  const alias = path.join(home, 'linked');
-  fs.symlinkSync(cwd, alias);
-  for (const [nick, dir] of [['demo-advisor', home], ['another-build-pm', alias]]) {
-    fs.writeFileSync(path.join(box, 'nick'), nick);
-    fs.writeFileSync(path.join(box, 'cwd'), dir);
+  fs.writeFileSync(path.join(box, 'nick'), nick);
+  if (dir) fs.writeFileSync(path.join(box, 'cwd'), dir);
+  t.after(() => fs.rmSync(box, { recursive: true, force: true }));
+}
+
+test('hold for a missing daemon, another project, a different prefix in this directory or duplicate holders', (t) => {
+  assert.match(run(four, { ...inside, AGENT_MAIL_DIR: path.join(home, 'missing') }).stderr, /push daemon/);
+  seat(t, 'gemini.1111', 'demo-advisor', home);
+  seat(t, 'gemini.2222', 'demo-build-pm', cwd);
+  for (const [nick, dir] of [['demo-advisor', home], ['another-demo-build-pm', cwd], ['demo-build-pm', cwd]]) {
+    fs.writeFileSync(path.join(mail, 'gemini.1111', 'nick'), nick);
+    fs.writeFileSync(path.join(mail, 'gemini.1111', 'cwd'), dir);
     const r = run(four, inside);
     assert.equal(r.status, 1);
     assert.ok(r.stderr.includes(nick), r.stderr);
     assert.deepEqual(r.calls, []);
   }
-  fs.unlinkSync(path.join(box, 'pids', String(process.pid)));
+});
+
+test('replace nine with four through explicit handoffs even if a holder disappears or has no directory', (t) => {
+  const alias = path.join(home, 'linked');
+  fs.symlinkSync(cwd, alias);
+  seat(t, 'gemini.1111', 'demo-advisor', alias);
+  const survivor = run(four, inside);
+  assert.equal(survivor.status, 0, survivor.stderr);
+  assert.match(survivor.calls.find(([, verb]) => verb === 'run')[3], /gemini\.1111.*unmatched duties/);
+  seat(t, 'gemini.2222', 'demo-lead', alias);
+  seat(t, 'gemini.3333', 'demo-liaison', cwd);
+  seat(t, 'gemini.4444', 'demo-builder-gemini');
+  seat(t, 'gemini.5555', 'other-demo-builder-gemini', home);
+  const r = run(four, inside);
+  assert.equal(r.status, 0, r.stderr);
+  const commands = r.calls.filter(([, verb]) => verb === 'run').map((args) => args[3]);
+  assert.match(commands[0], /gemini\.3333.*handoff even if the name now looks free.*gemini\.2222.*unmatched duties/);
+  const builder = commands.find((s) => s.startsWith('agy -i'));
+  assert.match(builder, /incoming demo-liaison once uniquely named.*exclude gemini\.3333/);
+  assert.match(builder, /mail_send.*introduce yourself to gemini\.4444.*handoff.*wait for the holder to release.*mail_rename.*mail_peers/);
+  assert.doesNotMatch(commands.join(' '), /gemini\.5555/);
 });
 
 test('a duplicate or busy pane receives no command', () => {
@@ -96,6 +124,7 @@ test('four and nine use distinct new shell panes and submit only readiness promp
   for (const [team, count, codex, claude] of [['four', 4, 2, 1], ['nine', 9, 5, 3]]) {
     const r = run(['launch', '.', '--team', team, '--project', 'demo', '--strong'], inside);
     assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /Confirm readiness in demo-liaison/);
     const made = r.calls.filter(([, verb]) => ['create', 'split'].includes(verb));
     assert.equal(made.length, count);
     assert.equal(made.filter(([kind]) => kind === 'workspace').length, 1);
@@ -116,9 +145,13 @@ test('four and nine use distinct new shell panes and submit only readiness promp
       // Have a shell parse the command as arguments to printf, without starting an agent.
       const argv = spawnSync('/bin/sh', ['-c', `printf '%s\\n' ${cmd}`], { encoding: 'utf8', env: { PATH: home } });
       assert.equal(argv.status, 0, argv.stderr);
-      assert.match(argv.stdout.trim().split('\n').at(-1), /^You are demo-.*mail_peers.*mail_rename.*readiness only.*No project work.*project's instructions/);
+      const prompt = argv.stdout.trim().split('\n').at(-1);
+      assert.match(prompt, /^You are demo-.*mail_peers.*mail_send.*stable address.*mail_rename.*mail_peers.*Readiness only.*No project work.*project's instructions/);
+      assert.ok(prompt.includes(`Load the ${count}-agent-team skill`));
       assert.ok(!cmd.includes(cwd));
     }
+    assert.match(commands[0], /demo-liaison\..*silence or uncertainty ask the owner here/);
     if (team === 'four') assert.match(commands.join('\n'), /demo-builder-claude, the reviewer only/);
+    else assert.match(commands.join('\n'), /demo-lead\..*Run roll call. Report to the incoming liaison/);
   }
 });

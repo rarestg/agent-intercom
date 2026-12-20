@@ -55,13 +55,13 @@ A session can also take a nickname. Tell it "register on intercom as builder-3" 
 
 ## Run a team
 
-Open a few sessions in one repo, for example one Gemini to build plus a Claude and a Codex to plan and review, and one more Claude to steer. In the steering session, run `/team` and name the members. It gives each member its role, its limits and how the team works, and waits for each to confirm. See [skills/team/SKILL.md](skills/team/SKILL.md).
+For manual setup, open sessions in one project and ask each to "register with intercom". Run [team](skills/team/SKILL.md) in the coordinating session and name the members. Use any number or mix of agents, including a team made entirely of Claude sessions.
 
-A session is reachable once it is registered, so tell each one "register with intercom" first.
+For a ready-made roster, use [4-agent-team](skills/4-agent-team/SKILL.md) or [9-agent-team](skills/9-agent-team/SKILL.md) in the liaison's session. Both use `team` for shared guidance.
 
-For a liaison who dispatches one outcome at a time, a PM who reviews and decides how much to verify, one implementer and an independent reviewer, use [4-agent-team](skills/4-agent-team/SKILL.md). The PM assigns each required check once and adds checks only for risks the evidence misses. The project's rules still apply.
+Bring even a rough idea to the **liaison**. It can work through the goal with you, have a fresh agent trace relevant code or research a question, and give the team a brief that separates your decisions from its suggestions. Anyone can send a question back through the liaison. You can also talk directly to any member.
 
-For a whole project team, up to nine sessions with a liaison, a lead, design, QA, an advisor and a build lane, run the `9-agent-team` skill in the session that will be your liaison. It seats whoever showed up and works with fewer. See [skills/9-agent-team/SKILL.md](skills/9-agent-team/SKILL.md).
+You decide who can merge and for which changes. For example, you can authorize the four-person team's PM or the nine-person team's lead to merge overnight after project checks pass, with specific changes held for you.
 
 ### Start a team in Herdr
 
@@ -80,11 +80,17 @@ agent-intercom launch . --team nine --project demo --strong
 ```
 
 - **Four** opens one tab. The Codex liaison checks readiness with the Codex PM, who asks the Gemini implementer and Claude reviewer.
-- **Nine** opens three tabs. Codex takes liaison, advisor, lead, PM and one builder. Claude takes QA, design and one builder. Gemini takes the third builder. The lead checks readiness with the other eight.
+- **Nine** opens three tabs. Codex takes liaison, advisor, lead, PM and one builder. Claude takes QA, design and one builder. Gemini takes the third builder. The lead checks readiness with the other eight and reports to the liaison.
 - **`--strong`** selects `gpt-6.3-astra` for Codex and `fable` for Claude, both at `xhigh`. Gemini keeps its default. Omit the flag for each CLI's defaults.
 - **`--project`** sets the nickname prefix, for example `demo-liaison` with `--project demo`. Use up to 17 letters, digits, underscores or hyphens, without a leading hyphen. By default the launcher uses the folder name, shortening long or unsuitable names with a stable suffix.
 
-The launcher checks for occupied seat names across both presets and for teams under another prefix when Intercom knows their directory. It sends startup prompts only to new panes at a shell. Check replies in the liaison or lead pane before dispatching work. Startup gives nobody permission to release. If the launch stops partway, inspect the new panes and `agent-intercom list` before retrying.
+The launcher sends setup prompts only to new panes at a shell. Check readiness in the **liaison** pane for either preset. Startup grants no permission to start project work or release.
+
+### Resume or replace a team
+
+To replace one member, give the new session the team skill, roster location and intended nickname. For a full team change, launch the new preset with the same project directory and prefix. Each incoming agent asks the current holder for a handoff before taking an occupied nickname. The coordinators account for duties that move between roles.
+
+Nicknames are labels and can be shared. The agents confirm the transfer over Intercom. The launcher never renames or stops an old session. It stops before creating panes for ambiguous matches such as two live holders or another prefix in the same directory. For a missing reply or a partial launch, check the roster, panes and `agent-intercom list` before retrying.
 
 ## How push works
 
