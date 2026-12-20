@@ -21,6 +21,8 @@ node cli.js install
 
 This adds the server to every CLI it finds and prints which ones. It also starts the push daemon as a login service, copies the `team`, `4-agent-team` and `9-agent-team` skills to Claude Code and Codex and adds the `agent-intercom` command. Then restart each CLI. For Codex, also run `codex app-server daemon restart`. For Antigravity, install also adds a session hook, and two permission rules that let a session in agy's terminal sandbox run the registration script.
 
+After updating the checkout, rerun the install command with your original options to refresh the copies of the team skills. Existing sessions keep their startup prompts.
+
 > [!NOTE]
 > The `agent-intercom` package on npm is the original project this repo was forked from. It doesn't have per-session names, so install from this checkout.
 
@@ -61,6 +63,8 @@ For a ready-made roster, use [4-agent-team](skills/4-agent-team/SKILL.md) or [9-
 
 Bring even a rough idea to the **liaison**. It can work through the goal with you, have a fresh agent trace relevant code or research a question, and give the team a brief that separates your decisions from its suggestions. Anyone can send a question back through the liaison. You can also talk directly to any member.
 
+When you ask the team to ship a change through a pull request, it picks one person to push the branch and opens the PR early so review and CI can run together. You can hold the merge while that work continues. If you want the change kept local, say so.
+
 You decide who can merge. Give the four-person team's PM or the nine-person team's lead a standing instruction they can verify, or tell them directly in their pane. An overnight instruction for the lead might read like this.
 
 > Until 08:00 UTC tomorrow, the lead and any successor may merge items in tonight's queue once project checks pass. The liaison will relay priorities and holds. Leave billing changes for me.
@@ -85,12 +89,15 @@ agent-intercom launch . --team nine --project demo --strong
 
 - **Four** opens one tab. The Codex liaison checks readiness with the Codex PM, who asks the Gemini implementer and Claude reviewer.
 - **Nine** opens three tabs. Codex takes liaison, advisor, lead, PM and one builder. Claude takes QA, design and one builder. Gemini takes the third builder. The lead checks readiness with the other eight and reports to the liaison.
-- **`--strong`** selects `gpt-6.3-astra` for Codex and `fable` for Claude, both at `xhigh`. Gemini keeps its default. Omit the flag for each CLI's defaults.
+- **`--strong`** selects `gpt-6.3-astra` for Codex and `fable` for Claude, both at `xhigh`. It connects Codex to its shared local daemon with `--remote unix://` so the effort override keeps live push working. Gemini keeps its default. Omit the flag for each CLI's defaults.
+- **`--yolo`** skips tool approvals for every seat and disables the Codex sandbox. Use it only in an isolated environment you trust. It passes `--yolo` to Codex and `--dangerously-skip-permissions` to Claude and agy. Omit it to keep each CLI's permission settings. It works with or without `--strong`. If roll call stalls, check Claude's [inbound message approvals](docs/live-push.md#claude-code).
 - **`--project`** sets the nickname prefix, for example `demo-liaison` with `--project demo`. Use up to 17 letters, digits, underscores or hyphens, without a leading hyphen. By default the launcher uses the folder name, shortening long or unsuitable names with a stable suffix.
 
-The launcher sends setup prompts only to new panes at a shell. Check readiness in the **liaison** pane for either preset. Startup grants no permission to start project work or release.
+The launcher sends setup prompts only to new panes at a shell. Give your task to the **liaison** before or after roll call. Once ready, the team starts assigned work, including a task passed on by the outgoing liaison during a confirmed handoff. You only need to give the task once. With no assignment the team waits. Release permissions and holds stay in effect.
 
 ### Resume or replace a team
+
+If a Codex pane from an earlier `--strong` launch appears offline, exit Codex in that pane and run `codex resume --remote unix:// <session-id>` with the ID printed on exit. Check `agent-intercom list` before resuming work.
 
 To replace one member, give the new session the team skill, roster location and intended nickname. For a full team change, launch the new preset with the same project directory and prefix. Each incoming agent asks the current holder for a handoff before taking an occupied nickname. The coordinators account for duties that move between roles.
 

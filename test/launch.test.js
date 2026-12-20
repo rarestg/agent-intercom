@@ -44,6 +44,7 @@ test('help and previews work without Herdr, agent CLIs or a mailbox', () => {
   for (const args of [['launch', '--help'], ['launch', '-h'], ['help', 'launch']]) {
     const output = run(args).stdout;
     assert.match(output, /--dry-run.*\n.*--help, -h/);
+    assert.match(output, /--yolo .*sandbox/);
     assert.match(output, /liaison for either team/);
   }
   const args = ['launch', '.', '--team', 'four', '--dry-run'];
@@ -53,12 +54,13 @@ test('help and previews work without Herdr, agent CLIs or a mailbox', () => {
   assert.match(r.stdout, /^a-very-lon-[0-9a-f]{6}-builder-gemini +agy -i$/m);
   assert.equal(r.stdout.split('\n').filter((line) => line.includes('  codex')).length, 2);
   assert.doesNotMatch(r.stdout, /--model/);
+  assert.doesNotMatch(r.stdout, /--yolo|--dangerously/);
   assert.equal(run(four).status, 1);
 });
 
 test('ambiguous launches and misspelled preview options fail before touching Herdr', () => {
   for (const args of [['launch', '.'], ['launch', '.', '--team', 'five'], [...four, '..'], [...four, '--team=nine'],
-    [...four, '--dry-rnu'], ['launch', '.', '--team=four', '--project', "bad'prefix"], [...four.slice(0, 4), '--project=--bad'],
+    [...four, '--dry-rnu'], [...four, '--yolo', '--yolo'], ['launch', '.', '--team=four', '--project', "bad'prefix"], [...four.slice(0, 4), '--project=--bad'],
     [...four.slice(0, 4), '--project=toolongforanickname'], ['launch', cli, '--team', 'four']]) {
     const r = run(args, inside);
     assert.equal(r.status, 1, args.join(' '));
@@ -105,6 +107,7 @@ test('replace nine with four through explicit handoffs even if a holder disappea
   assert.equal(r.status, 0, r.stderr);
   const commands = r.calls.filter(([, verb]) => verb === 'run').map((args) => args[3]);
   assert.match(commands[0], /gemini\.3333.*handoff even if the name now looks free.*gemini\.2222.*unmatched duties/);
+  assert.match(commands[0], /confirmed outgoing liaison/);
   const builder = commands.find((s) => s.startsWith('agy -i'));
   assert.match(builder, /incoming demo-liaison once uniquely named.*exclude gemini\.3333/);
   assert.match(builder, /mail_send.*introduce yourself to gemini\.4444.*handoff.*wait for the holder to release.*mail_rename.*mail_peers/);
@@ -120,11 +123,30 @@ test('a duplicate or busy pane receives no command', () => {
   }
 });
 
-test('four and nine use distinct new shell panes and submit only readiness prompts', () => {
+test('--yolo uses each CLI’s permission flag and leaves agy -i next to the prompt', () => {
+  for (const [team, extra] of [['four', []], ['nine', ['--strong']]]) {
+    const args = ['launch', '.', '--team', team, '--project', 'demo', '--yolo', ...extra];
+    const preview = run([...args, '--dry-run']);
+    const launched = run(args, inside);
+    assert.equal(launched.status, 0, launched.stderr);
+    const runs = launched.calls.filter(([, verb]) => verb === 'run');
+    assert.equal(runs.length, team === 'four' ? 4 : 9);
+    for (const [, , , cmd] of runs) {
+      const [command, prompt] = cmd.split(" 'You are ");
+      assert.ok(prompt);
+      assert.ok(preview.stdout.includes(`  ${command}\n`));
+      if (command.startsWith('agy ')) assert.equal(command, 'agy --dangerously-skip-permissions -i');
+      else if (command.startsWith('claude ')) assert.equal(command, 'claude --dangerously-skip-permissions' + (extra.length ? ' --model fable --effort xhigh' : ''));
+      else assert.equal(command, 'codex --yolo' + (extra.length ? ` --remote unix:// --model gpt-6.3-astra -c 'model_reasoning_effort="xhigh"'` : ''));
+    }
+  }
+});
+
+test('four and nine finish roll call before acting on assigned work', () => {
   for (const [team, count, codex, claude] of [['four', 4, 2, 1], ['nine', 9, 5, 3]]) {
     const r = run(['launch', '.', '--team', team, '--project', 'demo', '--strong'], inside);
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /Confirm readiness in demo-liaison/);
+    assert.match(r.stdout, /readiness report in demo-liaison/);
     const made = r.calls.filter(([, verb]) => ['create', 'split'].includes(verb));
     assert.equal(made.length, count);
     assert.equal(made.filter(([kind]) => kind === 'workspace').length, 1);
@@ -135,7 +157,10 @@ test('four and nine use distinct new shell panes and submit only readiness promp
     const runs = r.calls.filter(([, verb]) => verb === 'run');
     assert.equal(new Set(runs.map(([, , id]) => id)).size, count);
     const commands = runs.map(([, , , cmd]) => cmd);
-    assert.equal(commands.filter((s) => s.startsWith(`codex --model gpt-6.3-astra -c 'model_reasoning_effort="xhigh"'`)).length, codex);
+    assert.doesNotMatch(commands.join('\n'), /--yolo|--dangerously/);
+    const strongCodex = `codex --remote unix:// --model gpt-6.3-astra -c 'model_reasoning_effort="xhigh"'`;
+    assert.equal(commands.filter((s) => s.startsWith(strongCodex)).length, codex);
+    assert.equal(r.stdout.split('\n').filter((s) => s.endsWith(strongCodex)).length, codex);
     assert.equal(commands.filter((s) => s.startsWith('claude --model fable --effort xhigh')).length, claude);
     assert.equal(commands.filter((s) => s.startsWith("agy -i 'You are demo-builder-gemini")).length, 1);
     for (const call of runs) {
@@ -146,7 +171,16 @@ test('four and nine use distinct new shell panes and submit only readiness promp
       const argv = spawnSync('/bin/sh', ['-c', `printf '%s\\n' ${cmd}`], { encoding: 'utf8', env: { PATH: home } });
       assert.equal(argv.status, 0, argv.stderr);
       const prompt = argv.stdout.trim().split('\n').at(-1);
-      assert.match(prompt, /^You are demo-.*mail_peers.*mail_send.*stable address.*mail_rename.*mail_peers.*Readiness only.*No project work.*project's instructions/);
+      assert.match(prompt, /^You are demo-.*mail_peers.*mail_send.*stable address.*mail_rename.*mail_peers.*project's instructions/);
+      assert.doesNotMatch(prompt, /Readiness only|No project work|Wait for owner dispatch|Then wait\./);
+      assert.match(prompt, /Keep any task received during setup.*After roll call, .*If you have no assignment, wait for one\./);
+      assert.match(prompt, /Respect each hold within its scope\. Continue other authorized work\. .*no release authority/);
+      if (prompt.startsWith('You are demo-liaison.')) {
+        assert.ok(prompt.includes(`pass the user's task to the ${team === 'four' ? 'PM' : 'lead'}`));
+        assert.match(prompt, /confirmed outgoing liaison.*without asking the user to repeat it/);
+      } else {
+        assert.match(prompt, /start work assigned .*through your team/);
+      }
       assert.ok(prompt.includes(`Load the ${count}-agent-team skill`));
       assert.ok(!cmd.includes(cwd));
     }
