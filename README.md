@@ -86,6 +86,7 @@ agent-intercom launch . --team nine --project demo --strong
 - **Four** opens one tab. The Codex liaison checks readiness with the Codex PM, who asks the Gemini implementer and Claude reviewer.
 - **Nine** opens three tabs. Codex takes liaison, advisor, lead, PM and one builder. Claude takes QA, design and one builder. Gemini takes the third builder. The lead checks readiness with the other eight and reports to the liaison.
 - **`--strong`** selects `gpt-6.3-astra` for Codex and `fable` for Claude, both at `xhigh`. It connects Codex to its shared local daemon with `--remote unix://` so the effort override keeps live push working. Gemini keeps its default. Omit the flag for each CLI's defaults.
+- **`--yolo`** skips tool approvals for every seat and disables the Codex sandbox. Use it only in an isolated environment you trust. It passes `--yolo` to Codex and `--dangerously-skip-permissions` to Claude and agy. Omit it to keep each CLI's permission settings. It works with or without `--strong`.
 - **`--project`** sets the nickname prefix, for example `demo-liaison` with `--project demo`. Use up to 17 letters, digits, underscores or hyphens, without a leading hyphen. By default the launcher uses the folder name, shortening long or unsuitable names with a stable suffix.
 
 The launcher sends setup prompts only to new panes at a shell. Check readiness in the **liaison** pane for either preset. Startup grants no permission to start project work or release.

@@ -6,12 +6,13 @@ const { parseArgs } = require('util');
 const { spawnSync } = require('child_process');
 const { ROOT, mailboxes, pushdAlive } = require('./pushd');
 
-const help = `agent-intercom launch <repo> --team four|nine [--project name] [--strong] [--dry-run]
+const help = `agent-intercom launch <repo> --team four|nine [--project name] [--strong] [--yolo] [--dry-run]
 
   --team four     Codex liaison and PM, Gemini implementer, Claude reviewer
   --team nine     liaison, advisor, lead, QA, design, PM and three builders
   --project name  nickname prefix, 1–17 letters, digits, _ or - without a leading dash. Defaults to the folder name, shortened if needed
   --strong        Codex gpt-6.3-astra on the shared local daemon and Claude fable at xhigh, Gemini unchanged
+  --yolo          skip tool approvals for all seats and disable the Codex sandbox. Use only in isolation
   --dry-run       preview the directory, names and commands without Herdr or live checks
   --help, -h      show this help
 
@@ -38,11 +39,13 @@ function prefix(name) {
   return `${stem}-${createHash('sha256').update(name).digest('hex').slice(0, 6)}`;
 }
 
-function command(role, strong) {
-  if (role === 'builder-gemini') return 'agy -i';
-  if (['qa', 'design', 'builder-claude'].includes(role)) return strong ? 'claude --model fable --effort xhigh' : 'claude';
+function command(role, { strong, yolo }) {
+  const skip = yolo ? ' --dangerously-skip-permissions' : '';
+  if (role === 'builder-gemini') return `agy${skip} -i`;
+  if (['qa', 'design', 'builder-claude'].includes(role)) return `claude${skip}${strong ? ' --model fable --effort xhigh' : ''}`;
   // Without an explicit endpoint, -c can put Codex in embedded mode, invisible to live push.
-  return strong ? `codex --remote unix:// --model gpt-6.3-astra -c 'model_reasoning_effort="xhigh"'` : 'codex';
+  const codex = yolo ? 'codex --yolo' : 'codex';
+  return strong ? `${codex} --remote unix:// --model gpt-6.3-astra -c 'model_reasoning_effort="xhigh"'` : codex;
 }
 
 function brief(team, project, role, holders) {
@@ -131,12 +134,12 @@ function layout(tabs, project, cwd) {
 module.exports = async function launch(args, has) {
   const { values, positionals, tokens } = parseArgs({ args, allowPositionals: true, tokens: true, options: {
     team: { type: 'string' }, project: { type: 'string' }, strong: { type: 'boolean' },
-    'dry-run': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+    yolo: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } });
   if (values.help || !args.length) return console.log(help);
   const keys = tokens.filter((t) => t.kind === 'option').map((t) => t.name);
   if (keys.length !== new Set(keys).size) throw new Error('Specify each option only once.');
-  const { team, strong } = values;
+  const { team } = values;
   if (!Object.hasOwn(teams, team) || positionals.length !== 1 || !positionals[0]) throw new Error(help);
   const cwd = fs.realpathSync(positionals[0]);
   if (!fs.statSync(cwd).isDirectory() || /\p{Cc}/u.test(cwd)) throw new Error('Choose a project directory without control characters.');
@@ -144,7 +147,7 @@ module.exports = async function launch(args, has) {
   if (!validProject.test(project)) throw new Error('--project needs 1–17 letters, digits, _ or - without a leading dash.');
   console.log(`${team} in ${cwd} with prefix ${project}`);
   for (const [, seats] of teams[team]) {
-    for (const role of seats) console.log(`${project}-${role}  ${command(role, strong)}`);
+    for (const role of seats) console.log(`${project}-${role}  ${command(role, values)}`);
   }
   if (values['dry-run']) return console.log('Preview only. No live checks or panes.');
   if (process.env.HERDR_ENV !== '1') throw new Error('Run inside Herdr or add --dry-run to preview.');
@@ -156,7 +159,7 @@ module.exports = async function launch(args, has) {
     const info = herdr('pane', 'process-info', '--pane', id)?.process_info;
     if (!info?.shell_pid || info.shell_pid !== info.foreground_process_group_id) throw new Error(`${id} is not at the shell. Check the new workspace.`);
     const prompt = brief(team, project, role, holders).replaceAll("'", "'\\''");
-    herdr('pane', 'run', id, `${command(role, strong)} '${prompt}'`);
+    herdr('pane', 'run', id, `${command(role, values)} '${prompt}'`);
   }
   console.log(`Startup prompts sent. Confirm readiness in ${project}-liaison before dispatch.`);
 };

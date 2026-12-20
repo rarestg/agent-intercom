@@ -5,6 +5,7 @@ All notable changes to this project. Versions follow [semver](https://semver.org
 ## [Unreleased]
 
 ### Added
+- `launch --yolo` opts every seat into skipping tool approvals and disables the Codex sandbox.
 - The `4-agent-team` skill for a liaison, a build PM, an implementer and a reviewer. Use `agent-intercom launch` to start four or nine fresh sessions in Herdr, or preview the team anywhere with `--dry-run`.
 - `mail_send`, `mail_peers` and `agent-intercom list` report when the push daemon is down or a Claude session has no push socket, using a daemon heartbeat in `.pushd.alive`. `mail_send` also reports when sending to a custom name or when push cannot reach the sender's own session.
 - Lint with Biome on `npm run lint` and in CI, with zero installed dependencies.

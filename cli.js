@@ -373,7 +373,7 @@ switch (cmd) {
   install [--only claude|codex|gemini] [--claude-name N] [--codex-name N] [--gemini-name N] [--no-push]
                    add the server to each CLI, start the push daemon, add the skills and this command
   uninstall        remove all of that
-  launch <repo> --team four|nine [--project name] [--strong] [--dry-run]
+  launch <repo> --team four|nine [--project name] [--strong] [--yolo] [--dry-run]
                    start a team in Herdr, or preview it anywhere. See launch --help
   push install     run the push daemon as a login service (launchd / systemd --user)
   push uninstall

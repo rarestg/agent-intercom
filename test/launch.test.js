@@ -44,6 +44,7 @@ test('help and previews work without Herdr, agent CLIs or a mailbox', () => {
   for (const args of [['launch', '--help'], ['launch', '-h'], ['help', 'launch']]) {
     const output = run(args).stdout;
     assert.match(output, /--dry-run.*\n.*--help, -h/);
+    assert.match(output, /--yolo .*sandbox/);
     assert.match(output, /liaison for either team/);
   }
   const args = ['launch', '.', '--team', 'four', '--dry-run'];
@@ -53,12 +54,13 @@ test('help and previews work without Herdr, agent CLIs or a mailbox', () => {
   assert.match(r.stdout, /^a-very-lon-[0-9a-f]{6}-builder-gemini +agy -i$/m);
   assert.equal(r.stdout.split('\n').filter((line) => line.includes('  codex')).length, 2);
   assert.doesNotMatch(r.stdout, /--model/);
+  assert.doesNotMatch(r.stdout, /--yolo|--dangerously/);
   assert.equal(run(four).status, 1);
 });
 
 test('ambiguous launches and misspelled preview options fail before touching Herdr', () => {
   for (const args of [['launch', '.'], ['launch', '.', '--team', 'five'], [...four, '..'], [...four, '--team=nine'],
-    [...four, '--dry-rnu'], ['launch', '.', '--team=four', '--project', "bad'prefix"], [...four.slice(0, 4), '--project=--bad'],
+    [...four, '--dry-rnu'], [...four, '--yolo', '--yolo'], ['launch', '.', '--team=four', '--project', "bad'prefix"], [...four.slice(0, 4), '--project=--bad'],
     [...four.slice(0, 4), '--project=toolongforanickname'], ['launch', cli, '--team', 'four']]) {
     const r = run(args, inside);
     assert.equal(r.status, 1, args.join(' '));
@@ -120,6 +122,25 @@ test('a duplicate or busy pane receives no command', () => {
   }
 });
 
+test('--yolo uses each CLI’s permission flag and leaves agy -i next to the prompt', () => {
+  for (const [team, extra] of [['four', []], ['nine', ['--strong']]]) {
+    const args = ['launch', '.', '--team', team, '--project', 'demo', '--yolo', ...extra];
+    const preview = run([...args, '--dry-run']);
+    const launched = run(args, inside);
+    assert.equal(launched.status, 0, launched.stderr);
+    const runs = launched.calls.filter(([, verb]) => verb === 'run');
+    assert.equal(runs.length, team === 'four' ? 4 : 9);
+    for (const [, , , cmd] of runs) {
+      const [command, prompt] = cmd.split(" 'You are ");
+      assert.ok(prompt);
+      assert.ok(preview.stdout.includes(`  ${command}\n`));
+      if (command.startsWith('agy ')) assert.equal(command, 'agy --dangerously-skip-permissions -i');
+      else if (command.startsWith('claude ')) assert.equal(command, 'claude --dangerously-skip-permissions' + (extra.length ? ' --model fable --effort xhigh' : ''));
+      else assert.equal(command, 'codex --yolo' + (extra.length ? ` --remote unix:// --model gpt-6.3-astra -c 'model_reasoning_effort="xhigh"'` : ''));
+    }
+  }
+});
+
 test('four and nine use distinct new shell panes and submit only readiness prompts', () => {
   for (const [team, count, codex, claude] of [['four', 4, 2, 1], ['nine', 9, 5, 3]]) {
     const r = run(['launch', '.', '--team', team, '--project', 'demo', '--strong'], inside);
@@ -135,6 +156,7 @@ test('four and nine use distinct new shell panes and submit only readiness promp
     const runs = r.calls.filter(([, verb]) => verb === 'run');
     assert.equal(new Set(runs.map(([, , id]) => id)).size, count);
     const commands = runs.map(([, , , cmd]) => cmd);
+    assert.doesNotMatch(commands.join('\n'), /--yolo|--dangerously/);
     const strongCodex = `codex --remote unix:// --model gpt-6.3-astra -c 'model_reasoning_effort="xhigh"'`;
     assert.equal(commands.filter((s) => s.startsWith(strongCodex)).length, codex);
     assert.equal(r.stdout.split('\n').filter((s) => s.endsWith(strongCodex)).length, codex);
