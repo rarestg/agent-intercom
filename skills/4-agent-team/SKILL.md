@@ -14,7 +14,7 @@ Read the Intercom `team` skill for shared guidance on the liaison, handoffs, col
 
 ## Start or resume
 
-With `agent-intercom launch`, keep the assigned roles. The nicknames use the project prefix followed by `-liaison`, `-build-pm`, `-builder-gemini` for the implementer and `-builder-claude` for the reviewer. Manual teams can use any model mix.
+With `agent-intercom launch`, keep the assigned roles. The nicknames use the project prefix followed by `-liaison`, `-build-pm`, `-builder-gemini` for the implementer and `-builder-claude` for the reviewer. Manual teams can use any model mix. Use `<project>-<role>` with `liaison`, `build-pm`, `implementer` and `reviewer` for a new manual roster. Reuse existing nicknames when replacing members.
 
 Follow the handoff steps in `team` before claiming an occupied name. The PM checks the project, role and readiness with the implementer and reviewer and reports to the liaison. The liaison maintains the roster, confirms coverage with the user and sends the PM the user's first task when assigned. A restart repeats the check for the affected roles.
 
