@@ -13,6 +13,7 @@ All notable changes to this project. Versions follow [semver](https://semver.org
 - The `9-agent-team` skill. Both presets direct the user to the liaison, keep a roster for restarts and request handoffs from existing members. Use `team` for smaller groups or any mix of models.
 
 ### Fixed
+- Antigravity subagents no longer knock their parent session offline or misattribute its outgoing mail. Subagents share the parent `agy` process and its MCP server, so their `SessionStart` and `PreInvocation` hooks were overwriting `~/.agent-mail/gemini/sessions/<agy pid>.json` with the subagent's conversation id. `agy-register.sh` now ignores subagent hooks once another conversation is recorded, while still letting a subagent opened directly with `agy --conversation` register.
 - `launch --strong` connects Codex to its shared local daemon. On Codex CLI 0.177.4 the effort override alone put the session in embedded mode, so teammates saw it as offline.
 - An Antigravity session that skips the ask to register is asked once more before its next model call. The hook runs for `SessionStart` and `PreInvocation`, which both come before the first model call, so both asks were spent at once and the session saw the same message twice. Now `SessionStart` only records the session and `PreInvocation` asks.
 - Antigravity push works on macOS. `agy-register.sh` checked the session's language-server address with `ss`, which macOS doesn't have, and the failed check silently dropped the token while the script reported success. It now uses `lsof` where `ss` is missing.

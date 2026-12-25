@@ -33,7 +33,8 @@ agy.stdout.on('data', (d) => {
 });
 const sh = (cmd) => new Promise((r) => { waiting.push(r); agy.stdin.write(cmd + '\n'); });
 const q = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
-const hook = async (conversationId, hookEventName = 'PreInvocation') => JSON.parse(await sh(`printf '%s' ${q(JSON.stringify({ conversationId, hookEventName }))} | ${q(SCRIPT)}`));
+const hook = async (conversationId, hookEventName = 'PreInvocation', extra = {}) =>
+  JSON.parse(await sh(`printf '%s' ${q(JSON.stringify({ conversationId, hookEventName, ...extra }))} | ${q(SCRIPT)}`));
 const reg = () => JSON.parse(fs.readFileSync(path.join(MAIL, 'gemini', 'sessions', `${agy.pid}.json`), 'utf8'));
 // Puts a conversation on record, as the server does at the session's first mail call.
 const onRecord = (conv) => { fs.mkdirSync(path.join(MAIL, '.registered'), { recursive: true }); fs.writeFileSync(path.join(MAIL, '.registered', `gemini.${conv}`), ''); };
@@ -113,6 +114,76 @@ test('the hook moves a token from the scratch folder into the session, and a new
   assert.deepStrictEqual(await hook('conv-2'), {}, 'same agy process, new conversation: no new registration');
   assert.strictEqual(reg().conversationId, 'conv-2');
   assert.strictEqual(reg().csrfToken, 'tok');
+});
+
+test('subagents do not overwrite another recorded conversation, while a directly opened subagent still registers', async () => {
+  const addr = `127.0.0.1:${await port}`;
+  const sessionFile = path.join(MAIL, 'gemini', 'sessions', `${agy.pid}.json`);
+  const markSub = (parent, child, brain = path.join(tmp, '.gemini', 'antigravity-cli', 'brain')) => {
+    const f = path.join(brain, parent, '.system_generated', 'subagents', `${child}.json`);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, JSON.stringify({ conversationId: child }));
+  };
+
+  // Start from a clean session file so this test does not depend on earlier tests.
+  fs.rmSync(sessionFile, { force: true });
+  onRecord('conv-parent');
+  assert.deepStrictEqual(await hook('conv-parent', 'SessionStart', { rootConversationId: 'conv-parent' }), {});
+  assert.match(await register('conv-parent', addr), /registered agy conversation conv-parent/);
+  assert.deepStrictEqual(await hook('conv-parent', 'PreInvocation', { rootConversationId: 'conv-parent' }), {});
+  assert.strictEqual(reg().conversationId, 'conv-parent');
+  assert.strictEqual(reg().csrfToken, 'tok');
+
+  // Subagent detected via rootConversationId (no on-disk marker): ignored, including its scratch handoff.
+  onRecord('conv-sub-root');
+  await register('conv-sub-root', 'localhost:1');
+  assert.deepStrictEqual(await hook('conv-sub-root', 'SessionStart', { rootConversationId: 'conv-parent' }), {});
+  assert.deepStrictEqual(await hook('conv-sub-root', 'PreInvocation', { rootConversationId: 'conv-parent' }), {});
+  assert.strictEqual(reg().conversationId, 'conv-parent');
+  assert.strictEqual(reg().csrfToken, 'tok');
+  assert.strictEqual(reg().registerError, undefined);
+  assert.ok(fs.existsSync(handoff('conv-sub-root')), 'subagent handoff was not touched');
+
+  // Subagent detected via on-disk marker under its parent (without rootConversationId), and a nested grandchild.
+  markSub('conv-parent', 'conv-sub-1');
+  markSub('conv-sub-1', 'conv-sub-2');
+  assert.deepStrictEqual(await hook('conv-sub-1', 'SessionStart'), {});
+  assert.deepStrictEqual(await hook('conv-sub-1', 'PreInvocation'), {});
+  assert.deepStrictEqual(await hook('conv-sub-2', 'SessionStart'), {});
+  assert.deepStrictEqual(await hook('conv-sub-2', 'PreInvocation'), {});
+  assert.strictEqual(reg().conversationId, 'conv-parent');
+
+  // Switching to a normal conversation updates the session file, and an old subagent of conv-parent still cannot take over.
+  assert.deepStrictEqual(await hook('conv-b', 'SessionStart', { rootConversationId: 'conv-b' }), {});
+  assert.strictEqual(reg().conversationId, 'conv-b');
+  assert.strictEqual(reg().csrfToken, 'tok');
+  assert.deepStrictEqual(await hook('conv-sub-1', 'PreInvocation'), {});
+  assert.deepStrictEqual(await hook('conv-sub-1', 'PreInvocation', { rootConversationId: 'conv-parent' }), {});
+  assert.strictEqual(reg().conversationId, 'conv-b');
+
+  // Subagent marker under an alternate artifactDirectoryPath brain root is also caught.
+  const altBrain = path.join(tmp, '.gemini', 'antigravity', 'brain');
+  markSub('conv-parent', 'conv-sub-alt', altBrain);
+  assert.deepStrictEqual(await hook('conv-sub-alt', 'PreInvocation', { artifactDirectoryPath: path.join(altBrain, 'conv-sub-alt') }), {});
+  assert.strictEqual(reg().conversationId, 'conv-b');
+
+  // A subagent opened directly with `agy --conversation` starts with no session file yet, so it still registers and gets push.
+  fs.rmSync(sessionFile);
+  assert.deepStrictEqual(await hook('conv-sub-1', 'SessionStart', { rootConversationId: 'conv-parent' }), {});
+  assert.strictEqual(reg().conversationId, 'conv-sub-1');
+  onRecord('conv-sub-1');
+  assert.match((await hook('conv-sub-1', 'PreInvocation', { rootConversationId: 'conv-parent' })).injectSteps[0].systemMessage.systemMessage, /silently run/);
+  assert.match(await register('conv-sub-1', addr), /registered agy conversation conv-sub-1/);
+  assert.deepStrictEqual(await hook('conv-sub-1', 'PreInvocation', { rootConversationId: 'conv-parent' }), {});
+  assert.strictEqual(reg().conversationId, 'conv-sub-1');
+  assert.strictEqual(reg().csrfToken, 'tok');
+  assert.strictEqual(reg().lsAddress, addr);
+
+  // Its own nested subagent cannot knock it offline, while /clear to a normal conversation still updates the file.
+  assert.deepStrictEqual(await hook('conv-sub-2', 'PreInvocation', { rootConversationId: 'conv-parent' }), {});
+  assert.strictEqual(reg().conversationId, 'conv-sub-1');
+  assert.deepStrictEqual(await hook('conv-c', 'SessionStart', { rootConversationId: 'conv-c' }), {});
+  assert.strictEqual(reg().conversationId, 'conv-c');
 });
 
 test.after(() => { agy.kill(); fs.rmSync(tmp, { recursive: true, force: true }); });
