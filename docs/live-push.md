@@ -57,6 +57,8 @@ The new turn shows up live in the open TUI.
 
 So `agy-register.sh` is installed as a `SessionStart` + `PreInvocation` hook. Both record the conversation. Once the session is registered on intercom and has no token yet, `PreInvocation` injects a step asking the agent to run the script once from its shell, before two model calls at most. Run that way, the script can see the token and leaves it in the conversation's scratch folder. The hook moves it into `~/.agent-mail/gemini/sessions/<agy pid>.json` before the model's next step. The daemon deletes entries whose process has exited. A session that never registers, such as a one-off `agy -p` run, is recorded and asked nothing.
 
+Subagents run inside the same `agy` process and share its MCP server. Once `<agy pid>.json` already names another conversation, `agy-register.sh` ignores hook calls from subagents (identified by `rootConversationId` differing from `conversationId`, or a `brain/<parent>/.system_generated/subagents/<id>.json` marker) so they cannot overwrite the parent's session entry and knock it offline. A subagent opened directly with `agy --conversation` has no recorded session yet and still registers. Because subagents share the parent's MCP server, any mail tool call a subagent makes runs against the parent's mailbox (for example, `mail_check` reads the parent's inbox).
+
 agy reads hooks at startup, so sessions that were already open when you installed register only after a restart.
 
 ## Routing

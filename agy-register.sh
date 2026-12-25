@@ -46,13 +46,33 @@ done
 [ -n "$agy_pid" ] || { echo '{}'; exit 0; }
 REG="$d/$agy_pid.json" PID=$agy_pid SCRATCH=$(scratch @) SELF=$SELF ROOT=${AGENT_MAIL_DIR:-$HOME/.agent-mail} AGENT=$AGENT python3 -c 'import glob,json,os,re,shutil,subprocess,sys,time
 e=os.environ
-try: inp=json.load(sys.stdin); conv=inp.get("conversationId",""); event=inp.get("hookEventName","")
-except Exception: conv=event=""
+try:
+    inp=json.load(sys.stdin)
+    conv=inp.get("conversationId","")
+    event=inp.get("hookEventName","")
+    root=inp.get("rootConversationId","")
+    art=inp.get("artifactDirectoryPath","")
+except Exception: conv=event=root=art=""
 try: reg=json.load(open(e["REG"]))
 except Exception: reg={}
+if not isinstance(reg,dict): reg={}
+# Subagents share the parent agy process and its MCP server, so a subagent hook must not overwrite the session file
+# once another conversation is recorded (including after the TUI switched away from its parent). A subagent opened
+# directly with agy --conversation starts with no recorded conversation yet and still registers.
+def is_subagent():
+    if not isinstance(conv,str) or not re.fullmatch(r"[\w-]+",conv): return False
+    if isinstance(root,str) and root and root!=conv: return True
+    brains={e["SCRATCH"].split("/@/",1)[0]}
+    if isinstance(art,str) and art:
+        b=os.path.dirname(art.rstrip("/"))
+        if b: brains.add(b)
+    return any(glob.glob(os.path.join(glob.escape(b),"*",".system_generated","subagents",conv+".json")) for b in brains)
+cur=reg.get("conversationId")
+if conv and isinstance(cur,str) and cur and cur!=conv and is_subagent():
+    print("{}"); sys.exit(0)
 steps=[]
 dirty=False
-if conv and reg.get("conversationId")!=conv:
+if conv and cur!=conv:
     # A new conversation in the same agy process keeps the process token, so it needs no new registration.
     reg={**reg,"pid":int(e["PID"]),"conversationId":conv,"updatedAt":int(time.time()*1000)}
     if not reg.get("csrfToken"): # a new conversation without a token gets asked again
